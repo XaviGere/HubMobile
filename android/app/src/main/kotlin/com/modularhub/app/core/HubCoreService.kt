@@ -10,7 +10,9 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.Process
 import android.os.RemoteException
 import android.util.Log
@@ -25,6 +27,10 @@ class HubCoreService : Service() {
     private val dispatcher by lazy {
         SyscallDispatcher(processTable, bus, AndroidTelemetryProvider(applicationContext))
     }
+    private val installer by lazy { BundledModuleInstaller(applicationContext) }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingLock = Any()
+    private val pendingScripts = mutableListOf<PendingScript>()
 
     private val workerLock = Any()
     private var worker: IPythonWorker? = null
@@ -64,14 +70,15 @@ class HubCoreService : Service() {
                 return
             }
             val remoteWorker = IPythonWorker.Stub.asInterface(binder)
-            synchronized(workerLock) {
-                worker = remoteWorker
-                workerBinder = binder
-                workerBound = true
-            }
             try {
                 binder.linkToDeath(workerDeathRecipient, 0)
                 remoteWorker.attach(coreCallback)
+                synchronized(workerLock) {
+                    worker = remoteWorker
+                    workerBinder = binder
+                    workerBound = true
+                }
+                flushPendingScripts(remoteWorker)
             } catch (e: RemoteException) {
                 Log.e(TAG, "No se pudo adjuntar el worker de Python", e)
                 handleWorkerLost("attach failed")
@@ -111,6 +118,82 @@ class HubCoreService : Service() {
             workerBound = false
         }
         super.onDestroy()
+    }
+
+    fun startScript(moduleId: String, argsJson: String = "{}"): Int {
+        val prepared = installer.prepareScript(moduleId)
+        val pid = processTable.register(
+            moduleId = prepared.moduleId,
+            kind = ProcessKind.SCRIPT,
+            permissions = prepared.permissions,
+        )
+        startOrQueue(PendingScript(pid, prepared.moduleId, prepared.scriptPath, argsJson))
+        return pid
+    }
+
+    fun stopScript(pid: Int): Boolean {
+        val remote = synchronized(workerLock) { worker } ?: return false
+        return try {
+            remote.cancelScript(pid)
+            mainHandler.postDelayed({
+                if (processTable.get(pid)?.state == ProcessState.RUNNING) {
+                    interruptScript(pid)
+                }
+            }, INTERRUPT_AFTER_MS)
+            true
+        } catch (e: RemoteException) {
+            Log.e(TAG, "No se pudo cancelar el script $pid", e)
+            false
+        }
+    }
+
+    fun interruptScript(pid: Int): Boolean {
+        val remote = synchronized(workerLock) { worker } ?: return false
+        return try {
+            remote.interruptScript(pid)
+            true
+        } catch (e: RemoteException) {
+            Log.e(TAG, "No se pudo interrumpir el script $pid", e)
+            false
+        }
+    }
+
+    fun listProcesses(): List<ProcessEntry> = processTable.list()
+
+    private fun startOrQueue(pending: PendingScript) {
+        val remote = synchronized(workerLock) { worker }
+        if (remote == null) {
+            synchronized(pendingLock) { pendingScripts.add(pending) }
+            bindWorker()
+            return
+        }
+        try {
+            remote.startScript(pending.pid, pending.moduleId, pending.scriptPath, pending.argsJson)
+        } catch (e: RemoteException) {
+            Log.e(TAG, "No se pudo iniciar el script ${pending.pid}", e)
+            markStartFailed(pending.pid)
+        }
+    }
+
+    private fun flushPendingScripts(remote: IPythonWorker) {
+        val pending = synchronized(pendingLock) {
+            val copy = pendingScripts.toList()
+            pendingScripts.clear()
+            copy
+        }
+        for (script in pending) {
+            try {
+                remote.startScript(script.pid, script.moduleId, script.scriptPath, script.argsJson)
+            } catch (e: RemoteException) {
+                Log.e(TAG, "No se pudo iniciar el script pendiente ${script.pid}", e)
+                markStartFailed(script.pid)
+            }
+        }
+    }
+
+    private fun markStartFailed(pid: Int) {
+        processTable.updateState(pid, ProcessState.CRASHED)
+        processTable.unregister(pid)
     }
 
     fun killWorker(): Boolean {
@@ -205,9 +288,17 @@ class HubCoreService : Service() {
         }
     }
 
+    private data class PendingScript(
+        val pid: Int,
+        val moduleId: String,
+        val scriptPath: String,
+        val argsJson: String,
+    )
+
     companion object {
         private const val TAG = "HubCoreService"
         private const val CHANNEL_ID = "hub_core"
         private const val NOTIFICATION_ID = 1001
+        private const val INTERRUPT_AFTER_MS = 3_000L
     }
 }

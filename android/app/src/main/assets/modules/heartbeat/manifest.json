@@ -1,0 +1,14 @@
+{
+  "id": "heartbeat",
+  "name": "Heartbeat",
+  "type": "script",
+  "version": "0.1.0",
+  "description": "Script de prueba: cuenta latidos y emite telemetría por el puente Hub.",
+  "entrypoint": "src/main.py",
+  "permissions": ["kv_storage"],
+  "thresholds": {
+    "max_temp_c": 42.0,
+    "max_power_ratio": 2.5,
+    "max_ram_mb": 150
+  }
+}
