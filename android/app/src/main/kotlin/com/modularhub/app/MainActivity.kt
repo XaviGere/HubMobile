@@ -1,4 +1,4 @@
-package com.modularhub.modular_hub
+package com.modularhub.app
 
 import io.flutter.embedding.android.FlutterActivity
 
