@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
+import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -37,14 +38,19 @@ class HubCoreService : Service() {
     private var workerBinder: IBinder? = null
     private var workerBound = false
     private var shuttingDown = false
+    private val localBinder = LocalBinder()
 
     private val coreCallback = object : ICoreCallback.Stub() {
         override fun onLog(pid: Int, level: String?, tsMillis: Long, msg: String?) {
+            val moduleId = processTable.get(pid)?.moduleId.orEmpty()
             Log.d(TAG, "pid=$pid $level $msg")
+            CoreEventCenter.emitLog(pid, moduleId, level.orEmpty(), tsMillis, msg.orEmpty())
         }
 
         override fun onState(pid: Int, state: String?, detail: String?) {
+            val moduleId = processTable.get(pid)?.moduleId.orEmpty()
             Log.i(TAG, "pid=$pid state=$state detail=$detail")
+            CoreEventCenter.emitState(pid, moduleId, state.orEmpty(), detail.orEmpty())
             val parsedState = state?.let {
                 runCatching { ProcessState.valueOf(it) }.getOrNull()
             } ?: return
@@ -101,7 +107,7 @@ class HubCoreService : Service() {
         return START_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onBind(intent: Intent?): IBinder = localBinder
 
     override fun onDestroy() {
         shuttingDown = true
@@ -192,7 +198,9 @@ class HubCoreService : Service() {
     }
 
     private fun markStartFailed(pid: Int) {
+        val moduleId = processTable.get(pid)?.moduleId.orEmpty()
         processTable.updateState(pid, ProcessState.CRASHED)
+        CoreEventCenter.emitState(pid, moduleId, "CRASHED", "start failed")
         processTable.unregister(pid)
     }
 
@@ -230,6 +238,7 @@ class HubCoreService : Service() {
         Log.w(TAG, "Worker de Python perdido: $reason")
         val crashed = processTable.markScriptsCrashed()
         for (entry in crashed) {
+            CoreEventCenter.emitState(entry.pid, entry.moduleId, "CRASHED", reason)
             processTable.unregister(entry.pid)
         }
         val shouldRebind = synchronized(workerLock) {
@@ -286,6 +295,11 @@ class HubCoreService : Service() {
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
+    }
+
+    inner class LocalBinder : Binder() {
+        val service: HubCoreService
+            get() = this@HubCoreService
     }
 
     private data class PendingScript(

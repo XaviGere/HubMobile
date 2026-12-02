@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
+
+import 'platform/hub_channel.dart';
 
 /// DEMO DE UI — estado simulado en memoria.
 /// En la Fase 1 real esto se reemplaza por servicios tipados sobre
@@ -102,10 +105,25 @@ class HubState extends ChangeNotifier {
     _log(crashed, 'ERROR', 'ConnectionError: HTTPSConnectionPool timeout');
     _log(crashed, 'WARN', 'Reintento ${crashed.retries}/3 agotado');
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    if (_useRealHeartbeat) {
+      final heartbeatScript = scripts.firstWhere((s) => s.id == 'heartbeat');
+      _heartbeatEventSub = HubChannel.instance.events.listen(
+        _onHeartbeatEvent,
+        onError: (Object error) {
+          _log(heartbeatScript, 'ERROR', 'Canal de eventos nativo: $error');
+          notifyListeners();
+        },
+      );
+      unawaited(_startRealHeartbeat(heartbeatScript));
+    }
   }
 
   final _rnd = Random(7);
   Timer? _timer;
+  final bool _useRealHeartbeat = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  StreamSubscription<HubEvent>? _heartbeatEventSub;
+  int? _heartbeatPid;
+  DateTime? _heartbeatStartedAt;
 
   // ---- Apariencia ----
   ThemeMode themeMode = ThemeMode.dark;
@@ -235,12 +253,20 @@ class HubState extends ChangeNotifier {
     s.uptime = Duration.zero;
     s.retries = 0;
     s.ramMb = s.baseRam * 0.6;
-    _log(s, 'INFO', 'Proceso iniciado (pid ${1000 + _rnd.nextInt(8999)})');
+    if (_useRealHeartbeat && s.id == 'heartbeat') {
+      unawaited(_startRealHeartbeat(s));
+    } else {
+      _log(s, 'INFO', 'Proceso iniciado (pid ${1000 + _rnd.nextInt(8999)})');
+    }
     notifyListeners();
   }
 
   void stop(HubScript s) {
     if (s.status != RunStatus.running) return;
+    if (_useRealHeartbeat && s.id == 'heartbeat') {
+      unawaited(_stopRealHeartbeat(s));
+      return;
+    }
     s.status = RunStatus.idle;
     s.ramMb = 0;
     _log(s, 'INFO', 'hub.is_cancelled() → True. Detenido limpiamente.');
@@ -248,6 +274,11 @@ class HubState extends ChangeNotifier {
   }
 
   void restart(HubScript s) {
+    if (_useRealHeartbeat && s.id == 'heartbeat') {
+      s.restarts++;
+      unawaited(_restartRealHeartbeat(s));
+      return;
+    }
     stop(s);
     s.restarts++;
     start(s);
@@ -255,6 +286,10 @@ class HubState extends ChangeNotifier {
 
   void killAll() {
     for (final s in scripts.where((s) => s.status == RunStatus.running)) {
+      if (_useRealHeartbeat && s.id == 'heartbeat') {
+        unawaited(_stopRealHeartbeat(s));
+        continue;
+      }
       s.status = RunStatus.idle;
       s.ramMb = 0;
       _log(s, 'WARN', 'KILL ALL: worker reiniciado por el usuario');
@@ -286,6 +321,97 @@ class HubState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _startRealHeartbeat(HubScript s) async {
+    try {
+      _heartbeatPid = null;
+      _heartbeatStartedAt = null;
+      final pid = await HubChannel.instance.startScript(s.id);
+      _heartbeatPid = pid;
+      var startedAt = DateTime.now();
+      final processes = await HubChannel.instance.listProcesses();
+      for (final process in processes) {
+        if (process.pid == pid && process.startedAt > 0) {
+          startedAt = DateTime.fromMillisecondsSinceEpoch(process.startedAt);
+        }
+      }
+      _heartbeatStartedAt = startedAt;
+      s.uptime = DateTime.now().difference(startedAt);
+    } catch (error) {
+      s.status = RunStatus.crashed;
+      s.ramMb = 0;
+      _log(s, 'ERROR', 'No se pudo iniciar en el worker nativo: $error');
+    }
+    notifyListeners();
+  }
+
+  Future<void> _stopRealHeartbeat(HubScript s) async {
+    final pid = _heartbeatPid;
+    if (pid == null) {
+      s.status = RunStatus.idle;
+      s.ramMb = 0;
+      notifyListeners();
+      return;
+    }
+    try {
+      final accepted = await HubChannel.instance.stopScript(pid);
+      if (!accepted) {
+        _log(s, 'ERROR', 'El worker nativo no aceptó la detención');
+      }
+    } catch (error) {
+      _log(s, 'ERROR', 'No se pudo detener en el worker nativo: $error');
+    }
+    notifyListeners();
+  }
+
+  Future<void> _restartRealHeartbeat(HubScript s) async {
+    if (s.status == RunStatus.running) {
+      await _stopRealHeartbeat(s);
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (s.status == RunStatus.running && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+      if (s.status == RunStatus.running) {
+        _log(s, 'ERROR', 'No se pudo reiniciar: el proceso anterior sigue activo');
+        notifyListeners();
+        return;
+      }
+    }
+    s.status = RunStatus.running;
+    s.uptime = Duration.zero;
+    s.ramMb = s.baseRam * 0.6;
+    notifyListeners();
+    await _startRealHeartbeat(s);
+  }
+
+  void _onHeartbeatEvent(HubEvent event) {
+    if (!_useRealHeartbeat || event.moduleId != 'heartbeat') return;
+    final knownPid = _heartbeatPid;
+    if (knownPid != null && event.pid != knownPid) return;
+    final s = scripts.firstWhere((script) => script.id == 'heartbeat');
+
+    if (event.type == 'log') {
+      _log(s, event.level ?? 'INFO', event.msg ?? '');
+      notifyListeners();
+      return;
+    }
+    if (event.type != 'state') return;
+
+    switch (event.state) {
+      case 'RUNNING':
+        s.status = RunStatus.running;
+        _heartbeatPid ??= event.pid;
+        _heartbeatStartedAt ??= DateTime.now();
+      case 'STOPPED':
+      case 'IDLE':
+        s.status = RunStatus.idle;
+        s.ramMb = 0;
+      case 'CRASHED':
+        s.status = RunStatus.crashed;
+        s.ramMb = 0;
+    }
+    notifyListeners();
+  }
+
   // ---- Simulación ----
   void _log(HubScript s, String level, String msg) {
     s.logs.add(LogLine(DateTime.now(), level, msg));
@@ -304,6 +430,13 @@ class HubState extends ChangeNotifier {
           .clamp(4, 999);
       s.ramHistory.add(s.ramMb);
       if (s.ramHistory.length > 40) s.ramHistory.removeAt(0);
+      if (_useRealHeartbeat && s.id == 'heartbeat') {
+        final startedAt = _heartbeatStartedAt;
+        if (startedAt != null) {
+          s.uptime = DateTime.now().difference(startedAt);
+        }
+        continue;
+      }
       final r = _rnd.nextDouble();
       if (s.id == 'heartbeat') {
         _log(s, 'INFO', 'tick #${s._tick}');
@@ -326,6 +459,7 @@ class HubState extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    unawaited(_heartbeatEventSub?.cancel() ?? Future<void>.value());
     super.dispose();
   }
 }

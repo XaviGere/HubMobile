@@ -1,0 +1,220 @@
+package com.modularhub.app.core
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+
+class CoreChannels(
+    private val activity: FlutterActivity,
+    messenger: BinaryMessenger,
+) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler, ServiceConnection {
+    private val methodChannel = MethodChannel(messenger, METHOD_CHANNEL)
+    private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
+    private val pendingLock = Any()
+    private val pendingCalls = mutableListOf<PendingCall>()
+    private var service: HubCoreService? = null
+    private var bound = false
+
+    fun start() {
+        methodChannel.setMethodCallHandler(this)
+        eventChannel.setStreamHandler(this)
+        requestNotificationPermissionOnce()
+        bindCore()
+    }
+
+    fun dispose() {
+        methodChannel.setMethodCallHandler(null)
+        eventChannel.setStreamHandler(null)
+        CoreEventCenter.setSink(null)
+        val pending = synchronized(pendingLock) {
+            val copy = pendingCalls.toList()
+            pendingCalls.clear()
+            copy
+        }
+        for (pendingCall in pending) {
+            pendingCall.result.error("channel_disposed", "El canal nativo fue cerrado", null)
+        }
+        if (bound) {
+            try {
+                activity.unbindService(this)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "El core ya no estaba enlazado", e)
+            }
+            bound = false
+        }
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "startScript" -> {
+                if (!ensureCoreStarted(result)) return
+                withService(call, result) { core ->
+                    startScript(core, call, result)
+                }
+            }
+            "stopScript" -> withService(call, result) { core ->
+                stopScript(core, call, result)
+            }
+            "listProcesses" -> withService(call, result) { core ->
+                listProcesses(core, result)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+        CoreEventCenter.setSink(events)
+    }
+
+    override fun onCancel(arguments: Any?) {
+        CoreEventCenter.setSink(null)
+    }
+
+    override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+        val local = binder as? HubCoreService.LocalBinder
+        if (local == null) {
+            Log.e(TAG, "Binder local del core inválido")
+            return
+        }
+        service = local.service
+        bound = true
+        flushPendingCalls()
+    }
+
+    override fun onServiceDisconnected(name: ComponentName?) {
+        service = null
+        bound = false
+        if (synchronized(pendingLock) { pendingCalls.isNotEmpty() }) {
+            bindCore()
+        }
+    }
+
+    private fun startScript(core: HubCoreService, call: MethodCall, result: MethodChannel.Result) {
+        val moduleId = call.argument<String>("moduleId")
+        if (moduleId.isNullOrBlank()) {
+            result.error("invalid_args", "moduleId es obligatorio", null)
+            return
+        }
+        val argsJson = call.argument<String>("argsJson") ?: "{}"
+        try {
+            result.success(core.startScript(moduleId, argsJson))
+        } catch (e: Exception) {
+            result.error("start_failed", e.message ?: e.javaClass.simpleName, null)
+        }
+    }
+
+    private fun stopScript(core: HubCoreService, call: MethodCall, result: MethodChannel.Result) {
+        val pid = call.argument<Int>("pid")
+        if (pid == null) {
+            result.error("invalid_args", "pid es obligatorio", null)
+            return
+        }
+        result.success(core.stopScript(pid))
+    }
+
+    private fun listProcesses(core: HubCoreService, result: MethodChannel.Result) {
+        val now = System.currentTimeMillis()
+        result.success(
+            core.listProcesses().map { process ->
+                mapOf(
+                    "pid" to process.pid,
+                    "moduleId" to process.moduleId,
+                    "kind" to process.kind.name,
+                    "state" to process.state.name,
+                    "startedAt" to process.startedAt,
+                    "uptimeMs" to (now - process.startedAt).coerceAtLeast(0),
+                    "permissions" to process.permissions.toList(),
+                )
+            },
+        )
+    }
+
+    private fun withService(
+        call: MethodCall,
+        result: MethodChannel.Result,
+        block: (HubCoreService) -> Unit,
+    ) {
+        val local = service
+        if (local != null) {
+            block(local)
+            return
+        }
+        synchronized(pendingLock) {
+            pendingCalls.add(PendingCall(call, result))
+        }
+        bindCore()
+    }
+
+    private fun flushPendingCalls() {
+        val pending = synchronized(pendingLock) {
+            val copy = pendingCalls.toList()
+            pendingCalls.clear()
+            copy
+        }
+        for (pendingCall in pending) {
+            onMethodCall(pendingCall.call, pendingCall.result)
+        }
+    }
+
+    private fun bindCore() {
+        if (bound) return
+        val intent = Intent(activity, HubCoreService::class.java)
+        bound = activity.bindService(intent, this, Context.BIND_AUTO_CREATE)
+        if (!bound) {
+            Log.e(TAG, "No se pudo enlazar HubCoreService")
+        }
+    }
+
+    private fun ensureCoreStarted(result: MethodChannel.Result): Boolean {
+        return try {
+            val intent = Intent(activity, HubCoreService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activity.startForegroundService(intent)
+            } else {
+                activity.startService(intent)
+            }
+            true
+        } catch (e: Exception) {
+            result.error("service_start_failed", e.message ?: e.javaClass.simpleName, null)
+            false
+        }
+    }
+
+    private fun requestNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        val prefs = activity.getPreferences(Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_NOTIFICATIONS_REQUESTED, false)) return
+        prefs.edit().putBoolean(KEY_NOTIFICATIONS_REQUESTED, true).apply()
+        activity.requestPermissions(
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            REQUEST_POST_NOTIFICATIONS,
+        )
+    }
+
+    private data class PendingCall(
+        val call: MethodCall,
+        val result: MethodChannel.Result,
+    )
+
+    companion object {
+        private const val TAG = "CoreChannels"
+        private const val METHOD_CHANNEL = "com.modularhub.app/core"
+        private const val EVENT_CHANNEL = "com.modularhub.app/events"
+        private const val KEY_NOTIFICATIONS_REQUESTED = "post_notifications_requested"
+        private const val REQUEST_POST_NOTIFICATIONS = 4101
+    }
+}
