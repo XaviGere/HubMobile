@@ -65,3 +65,24 @@ Cada **5 segundos**, el Watchdog nativo recolecta:
 - **Transporte Dual:**
   1. **LAN:** HTTP/SSE local en `http://<IP_LOCAL>:<PUERTO>/mcp` protegido por `Authorization: Bearer <TOKEN>`.
   2. **Remoto (opcional):** Suscripción al tópico MQTT `hub/<device_id>/mcp/req` y respuesta en `hub/<device_id>/mcp/res` con el mismo payload JSON-RPC 2.0, permitiendo que un cliente MCP remoto opere el teléfono sin abrir puertos.
+
+---
+
+## 6. Preparación Estructural para Micro-Kernel en User-Space (Roadmap v2)
+El sistema nace como un orquestador sobre Android/Kotlin (v1), pero debe incorporar desde el inicio **3 primitivas de aislamiento** para evolucionar hacia un Micro-Kernel en espacio de usuario sin romper compatibilidad con los módulos existentes:
+
+1. **Identificador de Proceso Virtual (`pid`) y `SyscallDispatcher` Único:**
+   - Cada instancia de Mini-App abierta o Script ejecutado recibe un `pid` numérico efímero asignado por Kotlin.
+   - Todas las operaciones de E/S (KV Store, MQTT, GPS, notificaciones, red) deben atravesar obligatoriamente un único enrutador nativo (`SyscallDispatcher.dispatch(pid, method, params)`), el cual resuelve el `module_id` asociado al `pid` y verifica sus capacidades declaradas en `manifest.json`.
+2. **Bus IPC en Memoria (`MutableSharedFlow`):**
+   - El orquestador mantiene un bus de eventos Pub/Sub interno en Kotlin para comunicación desacoplada de baja latencia entre módulos activos (`pid` origen -> tópicos internos -> `pid` suscriptores), independiente de la persistencia en SQLite.
+3. **Frontera Única de E/S (Zero Direct System Calls):**
+   - Ningún módulo puede invocar APIs del sistema operativo ni abrir sockets MQTT/hardware directamente; toda interacción pasa por `window.Hub` (JS) o `hub` (Python).
+
+> **Ubicación y terminología:** el `SyscallDispatcher`, la `ProcessTable` y el Bus IPC viven en el `HubCoreService` (proceso principal, §1). Las llamadas de `import hub` llegan desde `:python_worker` por Binder y entran al mismo dispatcher que las de `window.Hub`. El `pid` virtual del Hub **no** es el PID de Linux/Android: cuando este documento habla de matar un proceso del sistema (`Process.killProcess`) se refiere al PID del proceso Android.
+
+### Evolución Futura (v2 — Micro-Kernel Completo)
+Sobre las primitivas anteriores, la v2 incorporará sin modificar el contrato de los módulos:
+- **Scheduler Cooperativo / Time-Slicing:** Planificador interno con estados de proceso (`READY`, `RUNNING`, `SUSPENDED`, `THROTTLED`) y cuotas de CPU por `pid`.
+- **Auditoría y Cuotas por Syscall:** Rate-limiting y contabilización exacta de tráfico de red, lecturas/escrituras SQLite y publicaciones MQTT por `pid`.
+- **Runtime WebAssembly (WAMR/Wasmtime) opcional:** Soporte para módulos compilados con aislamiento estricto de memoria lineal y *fuel metering* de instrucciones.

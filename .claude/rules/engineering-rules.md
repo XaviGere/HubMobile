@@ -16,6 +16,11 @@
   - Todo script ejecutado en el worker recibe inyectado el objeto `hub` y debe respetar `hub.is_cancelled()` en bucles largos.
   - Capturar `sys.stdout` y `sys.stderr` redirigiéndolos al logger nativo con timestamp y nivel (`INFO`, `WARN`, `ERROR`, `DATA`).
 
+## Reglas de Frontera y Preparación Micro-Kernel
+- **Enrutamiento obligatorio vía `SyscallDispatcher`:** Nunca implementar lógica de permisos o acceso a recursos dentro de los handlers individuales de Flutter o Chaquopy. Todo método del puente debe entrar por `SyscallDispatcher(pid, method, params)` en Kotlin.
+- **Asignación y limpieza de `pid`:** Al iniciar un script o abrir un `WebView` de Mini-App, registrar su `pid` en la tabla de procesos activos (`ProcessTable`) y eliminarlo junto con sus suscripciones de `bus.subscribe` al finalizar o cerrarse.
+- **Aislamiento de módulos:** Prohibido generar código de Mini-Apps o Scripts que accedan directamente a rutas absolutas del sistema de archivos Android o creen clientes MQTT propios; deben consumir siempre el SDK `Hub`.
+
 ## Calidad y Validación
 - No dejar código simulado (`TODO` o mocks vacíos) en funciones críticas de seguridad (verificación SHA-256, validación de Bearer Token MCP, sandboxing de rutas de archivo).
 - Cada cambio en contratos JSON-RPC o esquemas de `manifest.json` debe actualizarse simultáneamente en `docs/SDK-MCP-CONTRACT.md`.

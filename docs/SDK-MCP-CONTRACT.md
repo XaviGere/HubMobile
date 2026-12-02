@@ -71,7 +71,7 @@ Tanto `window.Hub` (inyectado en WebViews) como el módulo `hub` (inyectado en C
 }
 ```
 
-> **Nota:** El namespace del módulo se inyecta automáticamente desde el contexto nativo de la sesión para impedir que un módulo lea o sobrescriba datos privados de otro.
+> **Nota:** El puente nativo adjunta internamente el `pid` de la sesión origen en cada invocación hacia `SyscallDispatcher`. El `namespace` de almacenamiento y los permisos se resuelven desde el `pid`, impidiendo que un módulo falsifique su identidad o acceda a recursos no declarados.
 
 ### Métodos Estándar del SDK
 
@@ -83,6 +83,8 @@ Tanto `window.Hub` (inyectado en WebViews) como el módulo `hub` (inyectado en C
 | `sys.location` | `gps` | Retorna `{lat, lng, accuracy}` desde `FusedLocationProviderClient`. |
 | `sys.notify` | `notifications` | Lanza una notificación nativa en Android. |
 | `sys.telemetry` | (ninguno) | Retorna temperatura actual, batería % y consumo proporcional. |
+| `bus.publish` | *(ninguno)* | Publica un evento JSON en un tópico interno en memoria (`topic`, `payload`) hacia otros módulos activos. |
+| `bus.subscribe` | *(ninguno)* | Suscribe el `pid` actual a un tópico interno en memoria para recibir eventos en tiempo real. |
 
 ---
 
