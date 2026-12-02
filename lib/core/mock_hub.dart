@@ -95,6 +95,9 @@ class StorePackage {
   bool get hasUpdate => installed != null && installed != available;
 }
 
+bool _usesRealHeartbeatBackend() =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
 class HubState extends ChangeNotifier {
   HubState() {
     for (final s in scripts.where((s) => s.status == RunStatus.running)) {
@@ -114,13 +117,12 @@ class HubState extends ChangeNotifier {
           notifyListeners();
         },
       );
-      unawaited(_startRealHeartbeat(heartbeatScript));
     }
   }
 
   final _rnd = Random(7);
   Timer? _timer;
-  final bool _useRealHeartbeat = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  final bool _useRealHeartbeat = _usesRealHeartbeatBackend();
   StreamSubscription<HubEvent>? _heartbeatEventSub;
   int? _heartbeatPid;
   DateTime? _heartbeatStartedAt;
@@ -208,7 +210,7 @@ class HubState extends ChangeNotifier {
       id: 'heartbeat',
       name: 'Heartbeat',
       description: 'Script de prueba: cuenta latidos, guarda el contador en KV y emite logs en los 4 niveles.',
-      status: RunStatus.running,
+      status: _usesRealHeartbeatBackend() ? RunStatus.idle : RunStatus.running,
       baseRam: 24,
       env: {'INTERVAL_SEC': '1', 'LOG_LEVEL': 'INFO'},
       permissions: ['kv_storage'],
