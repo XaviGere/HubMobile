@@ -81,6 +81,8 @@ El sistema nace como un orquestador sobre Android/Kotlin (v1), pero debe incorpo
 
 > **Ubicación y terminología:** el `SyscallDispatcher`, la `ProcessTable` y el Bus IPC viven en el `HubCoreService` (proceso principal, §1). Las llamadas de `import hub` llegan desde `:python_worker` por Binder y entran al mismo dispatcher que las de `window.Hub`. El `pid` virtual del Hub **no** es el PID de Linux/Android: cuando este documento habla de matar un proceso del sistema (`Process.killProcess`) se refiere al PID del proceso Android.
 
+> **Límite conocido de la v1 (Python):** todos los scripts comparten un único intérprete CPython en `:python_worker`, así que un script malicioso podría manipular el runtime (`hub_runtime`) e invocar syscalls con el `pid` de otro script. El `pid` es confiable para Mini-Apps (un WebView por sesión, el puente lo adjunta el nativo) y para separar scripts *bien comportados*, pero **no** es una frontera de seguridad entre scripts de terceros. Mitigación v1: instalar sólo scripts de fuentes confiables (catálogo propio con SHA-256). Solución v2: un proceso/intérprete por script o el runtime WebAssembly.
+
 ### Evolución Futura (v2 — Micro-Kernel Completo)
 Sobre las primitivas anteriores, la v2 incorporará sin modificar el contrato de los módulos:
 - **Scheduler Cooperativo / Time-Slicing:** Planificador interno con estados de proceso (`READY`, `RUNNING`, `SUSPENDED`, `THROTTLED`) y cuotas de CPU por `pid`.
