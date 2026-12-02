@@ -17,7 +17,17 @@ class BundledModuleInstaller(private val context: Context) {
         validateModuleId(moduleId)
         val assetRoot = "modules/$moduleId"
         val targetDir = File(context.filesDir, "modules/$moduleId")
-        if (!targetDir.exists()) {
+        val bundledManifestJson = readAssetText("$assetRoot/manifest.json")
+        val installedManifestFile = File(targetDir, "manifest.json")
+        val installedManifestJson = if (installedManifestFile.isFile) {
+            runCatching { installedManifestFile.readText() }.getOrNull()
+        } else {
+            null
+        }
+        if (BundledModuleUpdatePolicy.shouldReplaceInstalledModule(installedManifestJson, bundledManifestJson)) {
+            if (targetDir.exists() && !targetDir.deleteRecursively()) {
+                throw IOException("No se pudo reemplazar el módulo $moduleId")
+            }
             copyAssetTree(assetRoot, targetDir)
         }
         if (!targetDir.isDirectory) {
@@ -70,6 +80,10 @@ class BundledModuleInstaller(private val context: Context) {
             throw IOException("No existe el entrypoint $entrypoint del módulo $moduleId")
         }
         return script
+    }
+
+    private fun readAssetText(assetPath: String): String {
+        return context.assets.open(assetPath).bufferedReader().use { it.readText() }
     }
 
     private fun copyAssetTree(assetPath: String, target: File) {
