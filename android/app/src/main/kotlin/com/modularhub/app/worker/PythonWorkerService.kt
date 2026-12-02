@@ -5,5 +5,17 @@ import android.content.Intent
 import android.os.IBinder
 
 class PythonWorkerService : Service() {
-    override fun onBind(intent: Intent?): IBinder? = null
+    private lateinit var bridge: WorkerBridge
+
+    override fun onCreate() {
+        super.onCreate()
+        bridge = WorkerBridge(applicationContext)
+    }
+
+    override fun onBind(intent: Intent?): IBinder = bridge
+
+    override fun onDestroy() {
+        bridge.close()
+        super.onDestroy()
+    }
 }
