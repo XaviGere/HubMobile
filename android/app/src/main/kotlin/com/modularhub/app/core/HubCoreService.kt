@@ -18,9 +18,14 @@ import com.modularhub.app.R
 import com.modularhub.app.ipc.ICoreCallback
 import com.modularhub.app.ipc.IPythonWorker
 import com.modularhub.app.worker.PythonWorkerService
-import org.json.JSONObject
 
 class HubCoreService : Service() {
+    private val bus = InMemoryBus()
+    private val processTable = ProcessTable(bus)
+    private val dispatcher by lazy {
+        SyscallDispatcher(processTable, bus, AndroidTelemetryProvider(applicationContext))
+    }
+
     private val workerLock = Any()
     private var worker: IPythonWorker? = null
     private var workerBinder: IBinder? = null
@@ -34,10 +39,17 @@ class HubCoreService : Service() {
 
         override fun onState(pid: Int, state: String?, detail: String?) {
             Log.i(TAG, "pid=$pid state=$state detail=$detail")
+            val parsedState = state?.let {
+                runCatching { ProcessState.valueOf(it) }.getOrNull()
+            } ?: return
+            processTable.updateState(pid, parsedState)
+            if (parsedState == ProcessState.STOPPED || parsedState == ProcessState.CRASHED) {
+                processTable.unregister(pid)
+            }
         }
 
         override fun syscall(pid: Int, requestJson: String?): String {
-            return unsupportedSyscall(requestJson)
+            return dispatcher.handleRequest(pid, requestJson.orEmpty())
         }
     }
 
@@ -133,6 +145,10 @@ class HubCoreService : Service() {
 
     private fun handleWorkerLost(reason: String) {
         Log.w(TAG, "Worker de Python perdido: $reason")
+        val crashed = processTable.markScriptsCrashed()
+        for (entry in crashed) {
+            processTable.unregister(entry.pid)
+        }
         val shouldRebind = synchronized(workerLock) {
             val hadWorker = worker != null || workerBound
             worker = null
@@ -149,23 +165,6 @@ class HubCoreService : Service() {
         bindWorker()
     }
 
-    private fun unsupportedSyscall(requestJson: String?): String {
-        val id = try {
-            requestJson?.let { JSONObject(it).opt("id") } ?: JSONObject.NULL
-        } catch (e: Exception) {
-            JSONObject.NULL
-        }
-        return JSONObject()
-            .put("jsonrpc", "2.0")
-            .put("id", id)
-            .put(
-                "error",
-                JSONObject()
-                    .put("code", -32601)
-                    .put("message", "method not implemented"),
-            )
-            .toString()
-    }
 
     private fun startInForeground() {
         val notification = buildNotification()
