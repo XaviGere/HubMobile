@@ -3,15 +3,23 @@
 ## 1. Topología de Procesos Android
 El Hub opera bajo un esquema multiproceso para garantizar aislamiento de fallos, medición real de memoria y supervivencia en segundo plano:
 
-1. **Proceso Principal (`com.modularhub.app`):**
+1. **Proceso Principal (`com.modularhub.app`) — "Core del Hub":**
    - Aloja el motor de Flutter (UI de las 4 pestañas) y los `WebView` aislados de las Mini-Apps.
-   - Se comunica con el worker mediante IPC/AIDL o intents locales encapsulados tras `MethodChannel` y `EventChannel`.
-2. **Proceso Worker (`com.modularhub.app:python_worker`):**
-   - Aloja el `HubCoreService` (`ForegroundService` con `foregroundServiceType="dataSync|connectedDevice"`).
-   - Ejecuta el intérprete CPython embebido vía **Chaquopy** (ARM64).
-   - Ejecuta el **Cliente MQTT nativo** (Eclipse Paho Android / HiveMQ MQTT Client) compartido por todo el sistema.
-   - Ejecuta el **Servidor MCP embebido** (Ktor CIO HTTP/SSE) para atender peticiones de agentes IA externos.
-   - Ejecuta el **Watchdog de Telemetría, RAM y Temperatura**.
+   - Aloja el `HubCoreService` (`ForegroundService` con `foregroundServiceType="specialUse|connectedDevice"`), que es el dueño de todo lo que debe sobrevivir a un fallo de Python:
+     - **Orquestador** (registro de módulos, instalador `.zip`, KV Store SQLite, enrutador JSON-RPC del puente).
+     - **Watchdog de Telemetría, RAM y Temperatura** (es quien decide matar/reiniciar el worker).
+     - **Cliente MQTT nativo** (Eclipse Paho / HiveMQ MQTT Client) compartido por todo el sistema.
+     - **Servidor MCP embebido** (Ktor CIO HTTP/SSE) para agentes IA externos.
+   - Flutter habla con el Core mediante `MethodChannel` (comandos) y `EventChannel` (logs, telemetría, estados).
+2. **Proceso Worker (`com.modularhub.app:python_worker`) — "Sandbox de Python":**
+   - Aloja únicamente el `PythonWorkerService` (servicio *bound*, sin FGS propio: hereda la prioridad del `HubCoreService` que lo enlaza con `BIND_AUTO_CREATE | BIND_IMPORTANT`).
+   - Ejecuta el intérprete CPython embebido vía **Chaquopy** (ARM64) y el pool de hilos de scripts.
+   - Se comunica con el Core por **AIDL/Binder**: el Core envía comandos (`start`, `stop`, `kill`); el worker devuelve logs, estados y las llamadas JSON-RPC de `import hub`, que el Core resuelve (KV, MQTT, notificaciones) y responde.
+   - Es **descartable**: si el Watchdog lo mata (Nivel 3), MQTT, MCP, KV y la UI siguen vivos; el Core relanza el worker y reconecta el Binder.
+
+> **Por qué esta división:** el worker es el único proceso que puede colgarse o quedarse sin memoria por culpa de código de terceros. Todo lo que es "del Hub entero" (MQTT, MCP, datos) vive fuera de él para que un script roto no corte la conexión con los ESP32 ni con la IA.
+>
+> **Por qué `specialUse` y no `dataSync`:** desde Android 15, los FGS `dataSync` tienen un límite de 6 h por cada 24 h; los scripts del Hub pueden correr indefinidamente. `specialUse` requiere declarar la propiedad `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE` en el manifiesto.
 
 ---
 
@@ -22,7 +30,7 @@ El Hub opera bajo un esquema multiproceso para garantizar aislamiento de fallos,
 - **Cancelación y Hard-Kill:**
   - *Nivel 1 (Cooperativo):* `hub.is_cancelled()` cambia a `True`.
   - *Nivel 2 (Asincrónico):* Inyección de `KeyboardInterrupt` en el `thread_id` mediante `ctypes.pythonapi.PyThreadState_SetAsyncExc`.
-  - *Nivel 3 (Proceso):* Si el script bloquea el GIL o supera el Hard Limit de RAM sin responder en 3 segundos, Kotlin reinicia `:python_worker` mediante `Process.killProcess()` y relanza los scripts marcados con `restart_policy: "always"`.
+  - *Nivel 3 (Proceso):* Si el script bloquea el GIL o supera el Hard Limit de RAM sin responder en 3 segundos, el Watchdog (en el proceso principal) mata `:python_worker` mediante `Process.killProcess(pid)` y relanza los scripts marcados con `restart_policy: "always"`. MQTT, MCP y KV no se ven afectados.
 - **Dependencias Base Precompiladas en Gradle:**
   `requests`, `httpx`, `websockets`, `paho-mqtt`, `beautifulsoup4`, `lxml`, `pydantic`, `numpy`, `cryptography`, `pyyaml`, `python-dateutil`.
 
@@ -45,15 +53,15 @@ Cada **5 segundos**, el Watchdog nativo recolecta:
   - Conexión directa por MQTT local, WebSocket o HTTP desde Mini-Apps o Scripts.
 - **Redes Externas (4G / Internet):**
   - Cliente MQTT nativo en Kotlin conectado a un broker externo (TLS/SSL).
-  - Tanto las Mini-Apps (`hub.net.mqttPublish`) como los Scripts (`hub.mqtt.publish`) y la IA externa (vía MCP) comparten la misma conexión persistente del Hub, evitando múltiples sockets abiertos y ahorrando batería.
+  - Tanto las Mini-Apps (`Hub.mqtt.publish`) como los Scripts (`hub.mqtt.publish`) — ambos mapeados al método `mqtt.publish` del puente — y la IA externa (vía MCP) comparten la misma conexión persistente del Hub, evitando múltiples sockets abiertos y ahorrando batería.
 
 ---
 
 ## 5. Servidor MCP Embebido del Hub (Gateway Único)
-- **Alcance:** Un único servidor MCP corre en el Hub y actúa como agregador dinámico.
-- **Registro dinámico de herramientas:**
-  - Herramientas base del sistema: `hub.telemetry.summary`, `hub.scripts.list`, `hub.scripts.control`, `hub.logs.tail`, `hub.kv.read`, `hub.kv.write`, `hub.mqtt.publish`.
-  - Herramientas de módulos: Al instalar una Mini-App o Script que declare `"mcp_tools"` en su `manifest.json`, el Hub las registra automáticamente bajo el prefijo `mod.<module_id>.<tool_name>` y enruta las llamadas de la IA hacia el script o handler correspondiente.
+- **Alcance:** Un único servidor MCP corre en el `HubCoreService` (proceso principal) y actúa como agregador dinámico de todo el ecosistema.
+- **Registro dinámico de herramientas** (nombres exactos y esquemas en `docs/SDK-MCP-CONTRACT.md` §3):
+  - Herramientas base del sistema, con prefijo `hub_` (ej. `hub_control_script`, `hub_module_kv`, `hub_mqtt_publish`).
+  - Herramientas de módulos: Al instalar una Mini-App o Script que declare `"mcp_tools"` en su `manifest.json`, el Hub las registra automáticamente como `mod__<module_id>__<tool_name>` y enruta las llamadas de la IA hacia el script o handler correspondiente. Al desinstalar el módulo, se eliminan y se emite `notifications/tools/list_changed`.
 - **Transporte Dual:**
   1. **LAN:** HTTP/SSE local en `http://<IP_LOCAL>:<PUERTO>/mcp` protegido por `Authorization: Bearer <TOKEN>`.
   2. **Remoto (opcional):** Suscripción al tópico MQTT `hub/<device_id>/mcp/req` y respuesta en `hub/<device_id>/mcp/res` con el mismo payload JSON-RPC 2.0, permitiendo que un cliente MCP remoto opere el teléfono sin abrir puertos.

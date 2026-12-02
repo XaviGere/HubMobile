@@ -12,6 +12,11 @@ modulo.zip
     └── main.py         # Entrypoint obligatorio si type == "script"
 ```
 
+### Reglas de identificadores
+- `id` del módulo: `^[a-z][a-z0-9_]{1,23}$`, sin `__` (doble guion bajo, reservado como separador MCP).
+- `mcp_tools[].name`: `^[a-z][a-z0-9_]{1,31}$`, sin `__`.
+- El instalador rechaza el paquete si no cumple estas reglas (garantiza que `mod__<id>__<tool>` entre en el límite de 64 caracteres que imponen la mayoría de los clientes MCP/LLM).
+
 ### Esquema de `manifest.json`
 
 ```json
@@ -84,6 +89,11 @@ Tanto `window.Hub` (inyectado en WebViews) como el módulo `hub` (inyectado en C
 ## 3. Contrato del Servidor MCP Embebido
 El servidor MCP del Hub implementa la especificación estándar Model Context Protocol (JSON-RPC 2.0) con autenticación obligatoria (`Authorization: Bearer <HUB_MCP_TOKEN>`).
 
+### Convención de nombres de herramientas (normativa)
+Los nombres usan solo `[a-zA-Z0-9_]` (sin puntos), porque muchos clientes LLM rechazan herramientas con `.` en el nombre:
+- **Herramientas del sistema:** prefijo `hub_` (lista cerrada, abajo).
+- **Herramientas de módulos:** `mod__<module_id>__<tool_name>` (ej. `mod__mapa_comercios__agregar_prospecto`). Aplica igual a Mini-Apps y Scripts; el tipo del módulo se consulta en `hub://modules/installed`.
+
 ### Recursos (`resources/list` y `resources/read`)
 - `hub://telemetry/summary`: JSON con métricas globales y desglose por script/app activa (RAM, temperatura, ratio de consumo energético, uptime).
 - `hub://modules/installed`: Lista de Mini-Apps y Scripts instalados con sus estados y manifiestos.
@@ -99,5 +109,5 @@ El servidor MCP del Hub implementa la especificación estándar Model Context Pr
 - **`hub_mqtt_publish`**
   - Params: `{"topic": "string", "payload": "string", "qos": 0}`
   - Efecto: Envía comandos hacia dispositivos ESP32 conectados al broker.
-- **Herramientas Dinámicas (`mod.<module_id>.<tool_name>`)**
+- **Herramientas Dinámicas (`mod__<module_id>__<tool_name>`)**
   - Expuestas automáticamente desde el campo `mcp_tools` del `manifest.json` de cada módulo instalado.

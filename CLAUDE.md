@@ -12,7 +12,7 @@ Este repositorio sigue un modelo de desarrollo dirigido por especificaciones (*S
 
 ## 2. Resumen del Sistema
 - **Contenedor Base (Host):** Flutter (Material 3, Dark Slate/Zinc por defecto) en el proceso principal de UI.
-- **Motor Nativo y Orquestador:** Kotlin en Android (`MethodChannel` + `EventChannel`), con un servicio aislado `android:process=":python_worker"` para ejecutar Chaquopy (CPython ARM64).
+- **Motor Nativo y Orquestador:** Kotlin en Android (`MethodChannel` + `EventChannel`). El `HubCoreService` (Foreground Service, proceso principal) es dueño del orquestador, KV, Watchdog, MQTT y MCP; un servicio aislado `android:process=":python_worker"` ejecuta solo Chaquopy (CPython ARM64) y es descartable (ver `docs/ARCHITECTURE.md` §1).
 - **Módulos Dinámicos (`.zip`):** Descargados bajo demanda desde un catálogo remoto (`catalog.json`) con verificación SHA-256:
   - **Mini-Apps:** Web apps estáticas (HTML/JS/CSS) ejecutadas en `WebView` aislado con puente `window.Hub`.
   - **Scripts:** Archivos `.py` ejecutados en hilos gestionados dentro de `:python_worker` con puente `import hub`.
@@ -24,14 +24,15 @@ Este repositorio sigue un modelo de desarrollo dirigido por especificaciones (*S
 ## 3. Comandos y Convenciones de Proyecto
 - **Estructura esperada:**
   - `/lib/` -> Capa Flutter (UI, estado, repositorios de catálogo y canales nativos).
-  - `/android/app/src/main/kotlin/.../` -> Orquestador nativo, `PythonWorkerService`, Watchdog térmico/RAM, cliente MQTT, servidor MCP y SQLite/KV Store.
+  - `/android/app/src/main/kotlin/.../` -> `HubCoreService` (orquestador, Watchdog térmico/RAM, cliente MQTT, servidor MCP, SQLite/KV Store) y `PythonWorkerService` (Chaquopy, proceso `:python_worker`).
   - `/docs/` -> Especificaciones normativas (`UI-SPEC.md`, `ARCHITECTURE.md`, `SDK-MCP-CONTRACT.md`).
   - `/.claude/rules/` -> Reglas operativas de implementación.
+- **Fase 1 — Hub local funcional (actual):** todo lo de abajo excepto MQTT y MCP. El Hub corre 100 % local: catálogo `catalog.json` empaquetado en los assets, una Mini-App de prueba y un Script de prueba. Las secciones MCP y MQTT de `Perfil` se muestran deshabilitadas ("Próximamente").
 - **Orden de implementación obligatorio (MVP Vertical):**
   1. Servicio Kotlin aislado (`:python_worker`) + Chaquopy + captura `stdout`/`stderr` + Watchdog RAM/Térmico.
   2. Instalador de paquetes `.zip` con validación SHA-256 + almacenamiento KV aislado en SQLite.
-  3. Puente JSON-RPC 2.0 (`window.Hub` y `import hub`) + Cliente MQTT nativo.
-  4. Servidor MCP embebido del Hub.
+  3. Puente JSON-RPC 2.0 (`window.Hub` y `import hub`) + Cliente MQTT nativo *(MQTT: Fase 2)*.
+  4. Servidor MCP embebido del Hub *(Fase 2)*.
   5. Pantallas de UI según `docs/UI-SPEC.md` y primer módulo real (Mapa de comercios).
 
 ---
