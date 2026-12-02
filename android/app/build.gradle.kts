@@ -36,11 +36,31 @@ android {
         versionName = flutter.versionName
     }
 
+    val hubSigningConfigured = listOf(
+        "HUB_KEYSTORE_PATH",
+        "HUB_KEYSTORE_PASSWORD",
+        "HUB_KEY_ALIAS",
+        "HUB_KEY_PASSWORD",
+    ).all { !System.getenv(it).isNullOrBlank() }
+
+    if (hubSigningConfigured) {
+        signingConfigs {
+            create("hub") {
+                storeFile = file(System.getenv("HUB_KEYSTORE_PATH"))
+                storePassword = System.getenv("HUB_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("HUB_KEY_ALIAS")
+                keyPassword = System.getenv("HUB_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hubSigningConfigured) {
+                signingConfigs.getByName("hub")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

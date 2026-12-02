@@ -1,0 +1,68 @@
+name: Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Decode release keystore
+        shell: bash
+        env:
+          HUB_KEYSTORE_B64: ${{ secrets.HUB_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$HUB_KEYSTORE_B64" ]; then
+            printf '%s' "$HUB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/hub.keystore"
+            echo "HUB_KEYSTORE_PATH=$RUNNER_TEMP/hub.keystore" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        env:
+          HUB_KEYSTORE_PASSWORD: ${{ secrets.HUB_KEYSTORE_PASSWORD }}
+          HUB_KEY_ALIAS: ${{ secrets.HUB_KEY_ALIAS }}
+          HUB_KEY_PASSWORD: ${{ secrets.HUB_KEY_PASSWORD }}
+        run: flutter build apk --release --target-platform android-arm64,android-x64
+
+      - name: Publish APK to latest-dev release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          apk_copy="$RUNNER_TEMP/modular-hub-dev.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$apk_copy"
+          if gh release view latest-dev >/dev/null 2>&1; then
+            gh release edit latest-dev --prerelease >/dev/null
+            gh release upload latest-dev "$apk_copy" --clobber
+          else
+            gh release create latest-dev "$apk_copy" --prerelease --title "latest-dev" --notes "Automated development APK"
+          fi

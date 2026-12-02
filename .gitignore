@@ -33,6 +33,10 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Material de firma de Android
+*.jks
+*.keystore
+
 # Symbolication related
 app.*.symbols
 
@@ -43,6 +47,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.kotlin/
 
 # Widget Preview related
 .widget_preview/
