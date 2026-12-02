@@ -11,10 +11,12 @@ import uuid
 _core = None
 _state_lock = threading.RLock()
 _write_lock = threading.RLock()
+_core_error_lock = threading.RLock()
 _thread_local = threading.local()
 _threads = {}
 _cancelled = {}
 _args_by_pid = {}
+_reported_core_errors = set()
 _original_stdout = sys.stdout
 _original_stderr = sys.stderr
 
@@ -28,14 +30,29 @@ def attach_core(core):
     _core = core
 
 
+def _report_core_error(operation, exc):
+    error_type = type(exc).__name__
+    with _core_error_lock:
+        if error_type in _reported_core_errors:
+            return
+        _reported_core_errors.add(error_type)
+    try:
+        _original_stderr.write(
+            "hub_runtime: core call {} failed ({}: {})\n".format(operation, error_type, exc)
+        )
+        _original_stderr.flush()
+    except Exception:
+        pass
+
+
 def _emit_log(pid, level, msg):
     core = _core
     if core is None:
         return
     try:
         core.onLog(pid, level, _now_ms(), str(msg))
-    except Exception:
-        pass
+    except Exception as exc:
+        _report_core_error("onLog", exc)
 
 
 def _emit_state(pid, state, detail=""):
@@ -44,8 +61,8 @@ def _emit_state(pid, state, detail=""):
         return
     try:
         core.onState(pid, state, detail or "")
-    except Exception:
-        pass
+    except Exception as exc:
+        _report_core_error("onState", exc)
 
 
 class _ThreadAwareWriter:
