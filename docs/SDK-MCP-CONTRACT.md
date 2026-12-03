@@ -84,7 +84,7 @@ Tanto `window.Hub` (inyectado en WebViews) como el módulo `hub` (inyectado en C
 |---|---|---|
 | `kv.get` / `kv.set` / `kv.delete` / `kv.list` | `kv_storage` | Persistencia clave-valor en SQLite aislada por `module_id`. `kv.get` devuelve el valor o `null`; `kv.set` devuelve `true`; `kv.delete` devuelve si la clave existía; `kv.list` devuelve la lista ordenada de claves. |
 | `mqtt.publish` / `mqtt.subscribe` | `mqtt` | Publica o escucha tópicos en el broker MQTT configurado en Perfil. |
-| `worker.runScript` | `invoke_scripts` | Ejecuta un script instalado pasando args JSON y retorna su salida. |
+| `worker.runScript` | `invoke_scripts` | Ejecuta un script instalado pasando args JSON y retorna `{pid}`; el estado del proceso se publica en el bus interno en `sys.script.<pid>.state` con `{pid, state, detail}`. |
 | `sys.location` | `gps` | Retorna `{lat, lng, accuracy}` desde `FusedLocationProviderClient`. |
 | `sys.notify` | `notifications` | Lanza una notificación nativa en Android. |
 | `sys.telemetry` | (ninguno) | Retorna temperatura actual, batería % y consumo proporcional. |

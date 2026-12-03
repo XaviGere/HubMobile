@@ -26,7 +26,11 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -43,6 +47,9 @@ class MiniAppActivity : Activity(), ServiceConnection {
     private var bound = false
     private var sessionPid: Int? = null
     private var moduleId: String? = null
+
+    @Volatile
+    private var jsReplyProxy: JavaScriptReplyProxy? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,9 +103,11 @@ class MiniAppActivity : Activity(), ServiceConnection {
     override fun onDestroy() {
         val pid = sessionPid
         if (pid != null) {
+            core?.unregisterBusListener(pid)
             core?.closeMiniAppSession(pid)
             sessionPid = null
         }
+        jsReplyProxy = null
         webView?.let { view ->
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
@@ -119,6 +128,19 @@ class MiniAppActivity : Activity(), ServiceConnection {
 
     private fun configureWebView(session: MiniAppSession) {
         val root = rootLayout ?: return
+        val service = core
+        if (service == null) {
+            finish()
+            return
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) {
+            Log.e(TAG, "Mini-App rechazada: el WebView del sistema no soporta el puente seguro")
+            finish()
+            return
+        }
+
         val view = WebView(this)
         webView = view
         root.removeAllViews()
@@ -160,7 +182,49 @@ class MiniAppActivity : Activity(), ServiceConnection {
                 return true
             }
         }
+        installHubBridge(view, session, host, origin, service)
         view.loadUrl("$origin/${session.entrypoint}")
+    }
+
+    private fun installHubBridge(
+        view: WebView,
+        session: MiniAppSession,
+        host: String,
+        origin: String,
+        service: HubCoreService,
+    ) {
+        val allowedOrigins = setOf(origin)
+        val bridge = MiniAppBridge(session.pid, service::dispatchRequest)
+        WebViewCompat.addWebMessageListener(view, "__HubNative", allowedOrigins) { _, message, sourceOrigin, isMainFrame, replyProxy ->
+            if (isTrustedOrigin(sourceOrigin, host)) {
+                if (isMainFrame) {
+                    jsReplyProxy = replyProxy
+                }
+                val data = message.data ?: "null"
+                ioExecutor.execute {
+                    val response = bridge.handleMessage(data)
+                    mainHandler.post { replyProxy.postMessage(response) }
+                }
+            }
+        }
+        WebViewCompat.addDocumentStartJavaScript(view, HUB_SHIM, allowedOrigins)
+        service.registerBusListener(session.pid) { event ->
+            val busMessage = JSONObject()
+                .put("type", "hub.bus")
+                .put("topic", event.topic)
+                .put("payload", event.payload ?: JSONObject.NULL)
+                .put("sourcePid", event.sourcePid)
+                .put("ts", event.tsMillis)
+                .toString()
+            mainHandler.post { jsReplyProxy?.postMessage(busMessage) }
+        }
+    }
+
+    private fun isTrustedOrigin(uri: Uri, host: String): Boolean {
+        val port = uri.port
+        return uri.scheme == "https" &&
+            uri.host.equals(host, ignoreCase = true) &&
+            (port == -1 || port == 443)
     }
 
     private fun openExternal(uri: Uri) {
@@ -305,6 +369,134 @@ class MiniAppActivity : Activity(), ServiceConnection {
         private const val TAG = "MiniAppActivity"
         private const val JS_TAG = "MiniAppJS"
         private const val EXTRA_MODULE_ID = "com.modularhub.app.extra.MODULE_ID"
+
+        private val HUB_SHIM = """
+(function () {
+  if (window.Hub) return;
+  var nativeBridge = window.__HubNative;
+  if (!nativeBridge) {
+    console.error('Hub native bridge unavailable');
+    return;
+  }
+  var pending = new Map();
+  var busHandlers = new Map();
+  var nextId = 1;
+
+  function normalizeParams(params) {
+    return params === undefined || params === null ? {} : params;
+  }
+
+  function call(method, params) {
+    return new Promise(function (resolve, reject) {
+      var id = 'hub-' + nextId++;
+      pending.set(id, { resolve: resolve, reject: reject });
+      try {
+        nativeBridge.postMessage(JSON.stringify({
+          jsonrpc: '2.0',
+          id: id,
+          method: method,
+          params: normalizeParams(params)
+        }));
+      } catch (error) {
+        pending.delete(id);
+        reject(error);
+      }
+    });
+  }
+
+  function removeBusCallback(topic, callback) {
+    var callbacks = busHandlers.get(topic);
+    if (!callbacks) return;
+    var index = callbacks.indexOf(callback);
+    if (index >= 0) callbacks.splice(index, 1);
+    if (callbacks.length === 0) busHandlers.delete(topic);
+  }
+
+  nativeBridge.onmessage = function (event) {
+    var message;
+    try {
+      message = JSON.parse(event.data);
+    } catch (error) {
+      console.error('Hub bridge received invalid JSON');
+      return;
+    }
+    if (message && message.type === 'hub.bus') {
+      var callbacks = busHandlers.get(message.topic) || [];
+      callbacks.slice().forEach(function (callback) {
+        try {
+          callback(message.payload, message);
+        } catch (listenerError) {
+          console.error('Hub bus listener error', listenerError);
+        }
+      });
+      return;
+    }
+    if (!message || message.id === undefined || message.id === null) return;
+    var key = String(message.id);
+    var entry = pending.get(key);
+    if (!entry) return;
+    pending.delete(key);
+    if (message.error) {
+      var error = new Error(message.error.message || 'Hub error');
+      error.code = message.error.code;
+      entry.reject(error);
+    } else {
+      entry.resolve(message.result);
+    }
+  };
+
+  function busOn(topic, callback) {
+    if (typeof topic !== 'string' || !topic) {
+      return Promise.reject(new Error('topic must be a non-empty string'));
+    }
+    if (typeof callback !== 'function') {
+      return Promise.reject(new Error('callback must be a function'));
+    }
+    var callbacks = busHandlers.get(topic);
+    if (!callbacks) {
+      callbacks = [];
+      busHandlers.set(topic, callbacks);
+    }
+    callbacks.push(callback);
+    return call('bus.subscribe', { topic: topic }).then(function () {
+      return function unsubscribe() {
+        removeBusCallback(topic, callback);
+      };
+    }, function (error) {
+      removeBusCallback(topic, callback);
+      throw error;
+    });
+  }
+
+  var hubApi = Object.freeze({
+    call: call,
+    kv: Object.freeze({
+      get: function (key) { return call('kv.get', { key: key }); },
+      set: function (key, value) { return call('kv.set', { key: key, value: value }); },
+      'delete': function (key) { return call('kv.delete', { key: key }); },
+      list: function () { return call('kv.list', {}); }
+    }),
+    sys: Object.freeze({
+      telemetry: function () { return call('sys.telemetry', {}); },
+      notify: function (options) { return call('sys.notify', options || {}); }
+    }),
+    bus: Object.freeze({
+      publish: function (topic, payload) { return call('bus.publish', { topic: topic, payload: payload }); },
+      on: busOn
+    }),
+    worker: Object.freeze({
+      runScript: function (scriptId, args) { return call('worker.runScript', { script_id: scriptId, args: args || {} }); }
+    })
+  });
+
+  Object.defineProperty(window, 'Hub', {
+    value: hubApi,
+    configurable: false,
+    enumerable: true,
+    writable: false
+  });
+})();
+        """.trimIndent()
 
         fun createIntent(context: Context, moduleId: String): Intent {
             return Intent(context, MiniAppActivity::class.java)

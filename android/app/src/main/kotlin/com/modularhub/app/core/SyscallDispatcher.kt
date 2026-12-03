@@ -7,11 +7,21 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+interface NotificationGateway {
+    fun postNotification(title: String, body: String): String?
+}
+
+interface ScriptRunner {
+    fun runScript(scriptId: String, argsJson: String): Int
+}
+
 class SyscallDispatcher(
     private val processTable: ProcessTable,
     private val bus: InMemoryBus,
     private val telemetryProvider: TelemetryProvider,
     private val keyValueStore: KeyValueStore,
+    private val notificationGateway: NotificationGateway? = null,
+    private val scriptRunner: ScriptRunner? = null,
 ) {
     fun dispatch(
         pid: Int,
@@ -29,18 +39,23 @@ class SyscallDispatcher(
         if (requiredPermission != null && requiredPermission !in process.permissions) {
             return error(id, CODE_PERMISSION_DENIED, "permission denied")
         }
+        if (hasModuleIdParam(params)) {
+            return error(id, CODE_INVALID_PARAMS, "module_id cannot be selected by params")
+        }
         if (method !in implementedMethods) {
             return error(id, CODE_METHOD_NOT_FOUND, "method not implemented")
         }
 
         return when (method) {
             "sys.telemetry" -> result(id, telemetryResult())
+            "sys.notify" -> dispatchSysNotify(params, id)
             "bus.publish" -> dispatchBusPublish(pid, params, id)
             "bus.subscribe" -> dispatchBusSubscribe(pid, params, id)
             "kv.get" -> dispatchKvGet(process.moduleId, params, id)
             "kv.set" -> dispatchKvSet(process.moduleId, params, id)
             "kv.delete" -> dispatchKvDelete(process.moduleId, params, id)
             "kv.list" -> dispatchKvList(process.moduleId, params, id)
+            "worker.runScript" -> dispatchWorkerRunScript(params, id)
             else -> error(id, CODE_METHOD_NOT_FOUND, "method not implemented")
         }
     }
@@ -81,11 +96,57 @@ class SyscallDispatcher(
     private fun dispatchBusSubscribe(pid: Int, params: JSONObject?, id: Any): JSONObject {
         val topic = validTopic(params) ?: return invalidParams(id, "topic must be a non-empty string")
         bus.subscribe(pid, topic)
+        publishCurrentScriptStateIfNeeded(topic)
         return result(id, JSONObject().put("subscribed", true))
     }
 
+    private fun publishCurrentScriptStateIfNeeded(topic: String) {
+        val match = SCRIPT_STATE_TOPIC_REGEX.matchEntire(topic) ?: return
+        val targetPid = match.groupValues[1].toIntOrNull() ?: return
+        val process = processTable.get(targetPid) ?: return
+        if (process.kind != ProcessKind.SCRIPT) return
+        val payload = JSONObject()
+            .put("pid", targetPid)
+            .put("state", process.state.name)
+            .put("detail", "")
+        bus.publish(targetPid, topic, payload)
+    }
+
+    private fun dispatchSysNotify(params: JSONObject?, id: Any): JSONObject {
+        val title = params?.opt("title") as? String
+        if (title.isNullOrBlank()) return invalidParams(id, "title must be a non-empty string")
+        val rawBody = params.opt("body")
+        if (rawBody != null && rawBody !is String) return invalidParams(id, "body must be a string")
+        val gateway = notificationGateway
+            ?: return error(id, CODE_METHOD_NOT_FOUND, "method not implemented")
+        val failure = try {
+            gateway.postNotification(title, rawBody as? String ?: "")
+        } catch (e: Exception) {
+            e.message ?: e.javaClass.simpleName
+        }
+        return if (failure == null) {
+            result(id, true)
+        } else {
+            error(id, CODE_INTERNAL_ERROR, failure)
+        }
+    }
+
+    private fun dispatchWorkerRunScript(params: JSONObject?, id: Any): JSONObject {
+        val scriptId = params?.opt("script_id") as? String
+        if (scriptId.isNullOrBlank()) return invalidParams(id, "script_id must be a non-empty string")
+        val rawArgs = params.opt("args")
+        if (rawArgs != null && rawArgs !is JSONObject) return invalidParams(id, "args must be an object")
+        val runner = scriptRunner
+            ?: return error(id, CODE_METHOD_NOT_FOUND, "method not implemented")
+        return try {
+            val scriptPid = runner.runScript(scriptId, (rawArgs as? JSONObject)?.toString() ?: "{}")
+            result(id, JSONObject().put("pid", scriptPid))
+        } catch (e: Exception) {
+            error(id, CODE_INTERNAL_ERROR, e.message ?: e.javaClass.simpleName)
+        }
+    }
+
     private fun dispatchKvGet(moduleId: String, params: JSONObject?, id: Any): JSONObject {
-        if (hasModuleIdParam(params)) return invalidParams(id, "module_id cannot be selected by params")
         val key = validKvKey(params) ?: return invalidParams(id, "key must be a string of 1..128 characters")
         return try {
             result(id, keyValueStore.get(moduleId, key) ?: JSONObject.NULL)
@@ -95,7 +156,6 @@ class SyscallDispatcher(
     }
 
     private fun dispatchKvSet(moduleId: String, params: JSONObject?, id: Any): JSONObject {
-        if (hasModuleIdParam(params)) return invalidParams(id, "module_id cannot be selected by params")
         val key = validKvKey(params) ?: return invalidParams(id, "key must be a string of 1..128 characters")
         if (params?.has("value") != true) {
             return invalidParams(id, "value is required")
@@ -109,7 +169,6 @@ class SyscallDispatcher(
     }
 
     private fun dispatchKvDelete(moduleId: String, params: JSONObject?, id: Any): JSONObject {
-        if (hasModuleIdParam(params)) return invalidParams(id, "module_id cannot be selected by params")
         val key = validKvKey(params) ?: return invalidParams(id, "key must be a string of 1..128 characters")
         return try {
             result(id, keyValueStore.delete(moduleId, key))
@@ -119,7 +178,6 @@ class SyscallDispatcher(
     }
 
     private fun dispatchKvList(moduleId: String, params: JSONObject?, id: Any): JSONObject {
-        if (hasModuleIdParam(params)) return invalidParams(id, "module_id cannot be selected by params")
         val keys = JSONArray()
         for (key in keyValueStore.listKeys(moduleId)) {
             keys.put(key)
@@ -185,6 +243,8 @@ class SyscallDispatcher(
         const val CODE_METHOD_NOT_FOUND = -32601
         const val CODE_INVALID_PARAMS = -32602
         const val CODE_PARSE_ERROR = -32700
+        const val CODE_INTERNAL_ERROR = -32603
+        private val SCRIPT_STATE_TOPIC_REGEX = Regex("^sys\\.script\\.(\\d+)\\.state$")
 
         private val methodPermissions = mapOf(
             "kv.get" to "kv_storage",
@@ -200,12 +260,14 @@ class SyscallDispatcher(
         private val permissionlessMethods = setOf("sys.telemetry", "bus.publish", "bus.subscribe")
         private val implementedMethods = setOf(
             "sys.telemetry",
+            "sys.notify",
             "bus.publish",
             "bus.subscribe",
             "kv.get",
             "kv.set",
             "kv.delete",
             "kv.list",
+            "worker.runScript",
         )
         private val allMethods = methodPermissions.keys + permissionlessMethods
     }

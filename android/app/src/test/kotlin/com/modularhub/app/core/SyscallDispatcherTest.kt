@@ -201,4 +201,137 @@ class SyscallDispatcherTest {
 
         assertEquals(-32602, response.getJSONObject("error").getInt("code"))
     }
+
+    @Test
+    fun `miniapp bridge routes messages with the fixed session pid`() {
+        var capturedPid: Int? = null
+        var capturedJson: String? = null
+        val bridge = MiniAppBridge(42) { pid, requestJson ->
+            capturedPid = pid
+            capturedJson = requestJson
+            """{"jsonrpc":"2.0","id":"rpc-1","result":true}"""
+        }
+        val request = """{"jsonrpc":"2.0","id":"rpc-1","method":"sys.telemetry","params":{}}"""
+
+        val response = bridge.handleMessage(request)
+
+        assertEquals(42, capturedPid)
+        assertEquals(request, capturedJson)
+        assertTrue(JSONObject(response).getBoolean("result"))
+    }
+
+    @Test
+    fun `miniapp bridge rejects attempts to choose process identity`() {
+        var handlerCalled = false
+        val bridge = MiniAppBridge(42) { _, _ ->
+            handlerCalled = true
+            """{"jsonrpc":"2.0","id":"rpc-1","result":true}"""
+        }
+
+        val response = JSONObject(
+            bridge.handleMessage(
+                """{"jsonrpc":"2.0","id":"rpc-1","method":"sys.telemetry","params":{},"pid":7}""",
+            ),
+        )
+
+        assertFalse(handlerCalled)
+        assertEquals(-32602, response.getJSONObject("error").getInt("code"))
+    }
+
+    @Test
+    fun `worker runScript is denied without invoke scripts permission`() {
+        val (table, _, dispatcher) = newRuntime()
+        val pid = table.register("panel_prueba", ProcessKind.APP, emptySet())
+
+        val response = dispatcher.dispatch(
+            pid,
+            "worker.runScript",
+            JSONObject().put("script_id", "heartbeat"),
+        )
+
+        assertEquals(-32001, response.getJSONObject("error").getInt("code"))
+    }
+
+    @Test
+    fun `worker runScript rejects an explicit module id parameter`() {
+        val bus = InMemoryBus()
+        val table = ProcessTable(bus)
+        var runnerCalled = false
+        val dispatcher = SyscallDispatcher(
+            table,
+            bus,
+            telemetry,
+            InMemoryKeyValueStore(),
+            scriptRunner = object : ScriptRunner {
+                override fun runScript(scriptId: String, argsJson: String): Int {
+                    runnerCalled = true
+                    return 99
+                }
+            },
+        )
+        val pid = table.register("panel_prueba", ProcessKind.APP, setOf("invoke_scripts"))
+
+        val response = dispatcher.dispatch(
+            pid,
+            "worker.runScript",
+            JSONObject()
+                .put("script_id", "heartbeat")
+                .put("module_id", "heartbeat"),
+        )
+
+        assertEquals(-32602, response.getJSONObject("error").getInt("code"))
+        assertFalse(runnerCalled)
+    }
+
+    @Test
+    fun `worker runScript returns the started process pid`() {
+        val bus = InMemoryBus()
+        val table = ProcessTable(bus)
+        var receivedScriptId: String? = null
+        var receivedArgs: String? = null
+        val dispatcher = SyscallDispatcher(
+            table,
+            bus,
+            telemetry,
+            InMemoryKeyValueStore(),
+            scriptRunner = object : ScriptRunner {
+                override fun runScript(scriptId: String, argsJson: String): Int {
+                    receivedScriptId = scriptId
+                    receivedArgs = argsJson
+                    return 77
+                }
+            },
+        )
+        val pid = table.register("panel_prueba", ProcessKind.APP, setOf("invoke_scripts"))
+
+        val response = dispatcher.dispatch(
+            pid,
+            "worker.runScript",
+            JSONObject()
+                .put("script_id", "heartbeat")
+                .put("args", JSONObject().put("origin", "panel")),
+        )
+
+        assertEquals(77, response.getJSONObject("result").getInt("pid"))
+        assertEquals("heartbeat", receivedScriptId)
+        assertEquals("""{"origin":"panel"}""", receivedArgs)
+    }
+
+    @Test
+    fun `bus listeners receive events only after subscribing to the topic`() {
+        val bus = InMemoryBus()
+        val table = ProcessTable(bus)
+        val pid = table.register("panel_prueba", ProcessKind.APP, emptySet())
+        val received = mutableListOf<BusEvent>()
+        bus.registerListener(pid) { event -> received.add(event) }
+
+        bus.publish(9, "other.topic", "ignored")
+        assertTrue(received.isEmpty())
+
+        bus.subscribe(pid, "sys.script.9.state")
+        bus.publish(9, "sys.script.9.state", JSONObject().put("state", "RUNNING"))
+
+        assertEquals(1, received.size)
+        assertEquals("sys.script.9.state", received[0].topic)
+    }
 }

@@ -28,6 +28,7 @@ import com.modularhub.app.modules.ModuleProcessController
 import com.modularhub.app.modules.SQLiteKeyValueStore
 import com.modularhub.app.modules.SQLiteModuleRegistry
 import com.modularhub.app.worker.PythonWorkerService
+import org.json.JSONObject
 import java.util.concurrent.Executors
 
 data class MiniAppSession(
@@ -43,7 +44,18 @@ class HubCoreService : Service() {
     private val processTable = ProcessTable(bus)
     private val keyValueStore by lazy { SQLiteKeyValueStore(applicationContext) }
     private val dispatcher by lazy {
-        SyscallDispatcher(processTable, bus, AndroidTelemetryProvider(applicationContext), keyValueStore)
+        SyscallDispatcher(
+            processTable = processTable,
+            bus = bus,
+            telemetryProvider = AndroidTelemetryProvider(applicationContext),
+            keyValueStore = keyValueStore,
+            notificationGateway = AndroidNotificationGateway(applicationContext),
+            scriptRunner = object : ScriptRunner {
+                override fun runScript(scriptId: String, argsJson: String): Int {
+                    return startScript(scriptId, argsJson)
+                }
+            },
+        )
     }
     private val moduleRegistry by lazy { SQLiteModuleRegistry(applicationContext) }
     private val installer by lazy {
@@ -84,6 +96,9 @@ class HubCoreService : Service() {
             val moduleId = processTable.get(pid)?.moduleId.orEmpty()
             Log.i(TAG, "pid=$pid state=$state detail=$detail")
             CoreEventCenter.emitState(pid, moduleId, state.orEmpty(), detail.orEmpty())
+            if (!state.isNullOrBlank()) {
+                publishScriptState(pid, state, detail.orEmpty())
+            }
             val parsedState = state?.let {
                 runCatching { ProcessState.valueOf(it) }.getOrNull()
             } ?: return
@@ -221,6 +236,26 @@ class HubCoreService : Service() {
         processTable.unregister(pid)
     }
 
+    fun dispatchRequest(pid: Int, requestJson: String): String {
+        return dispatcher.handleRequest(pid, requestJson)
+    }
+
+    fun registerBusListener(pid: Int, listener: BusEventListener) {
+        bus.registerListener(pid, listener)
+    }
+
+    fun unregisterBusListener(pid: Int) {
+        bus.unregisterListener(pid)
+    }
+
+    private fun publishScriptState(pid: Int, state: String, detail: String) {
+        val payload = JSONObject()
+            .put("pid", pid)
+            .put("state", state)
+            .put("detail", detail)
+        bus.publish(pid, "sys.script.$pid.state", payload)
+    }
+
     fun listCatalogPackages(): List<CatalogPackageState> = installer.listCatalog()
 
     fun installPackage(moduleId: String): InstalledModule {
@@ -292,6 +327,7 @@ class HubCoreService : Service() {
         val moduleId = processTable.get(pid)?.moduleId.orEmpty()
         processTable.updateState(pid, ProcessState.CRASHED)
         CoreEventCenter.emitState(pid, moduleId, "CRASHED", "start failed")
+        publishScriptState(pid, "CRASHED", "start failed")
         processTable.unregister(pid)
     }
 
@@ -330,6 +366,7 @@ class HubCoreService : Service() {
         val crashed = processTable.markScriptsCrashed()
         for (entry in crashed) {
             CoreEventCenter.emitState(entry.pid, entry.moduleId, "CRASHED", reason)
+            publishScriptState(entry.pid, "CRASHED", reason)
             processTable.unregister(entry.pid)
         }
         val shouldRebind = synchronized(workerLock) {

@@ -11,8 +11,13 @@ data class BusEvent(
     val tsMillis: Long = System.currentTimeMillis(),
 )
 
+fun interface BusEventListener {
+    fun onBusEvent(event: BusEvent)
+}
+
 class InMemoryBus {
     private val subscriptions = mutableMapOf<Int, MutableSet<String>>()
+    private val listeners = mutableMapOf<Int, BusEventListener>()
     private val _events = MutableSharedFlow<BusEvent>(
         replay = 0,
         extraBufferCapacity = 1024,
@@ -36,6 +41,17 @@ class InMemoryBus {
     @Synchronized
     fun unsubscribeAll(pid: Int) {
         subscriptions.remove(pid)
+        listeners.remove(pid)
+    }
+
+    @Synchronized
+    fun registerListener(pid: Int, listener: BusEventListener) {
+        listeners[pid] = listener
+    }
+
+    @Synchronized
+    fun unregisterListener(pid: Int) {
+        listeners.remove(pid)
     }
 
     @Synchronized
@@ -44,6 +60,16 @@ class InMemoryBus {
     }
 
     fun publish(sourcePid: Int, topic: String, payload: Any?): Boolean {
-        return _events.tryEmit(BusEvent(sourcePid, topic, payload))
+        val event = BusEvent(sourcePid, topic, payload)
+        val targets = synchronized(this) {
+            subscriptions.entries.mapNotNull { (pid, topics) ->
+                if (topic in topics) listeners[pid] else null
+            }
+        }
+        val emitted = _events.tryEmit(event)
+        for (listener in targets) {
+            listener.onBusEvent(event)
+        }
+        return emitted
     }
 }
