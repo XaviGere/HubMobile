@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Panel de Prueba</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero card">
+      <img class="icon" src="../icon.png" alt="">
+      <div>
+        <h1>Panel de Prueba</h1>
+        <p>SDK Hub · WebView aislado</p>
+      </div>
+    </header>
+
+    <section class="card" aria-labelledby="telemetry-title">
+      <div class="section-head">
+        <h2 id="telemetry-title">Telemetría</h2>
+        <span id="telemetry-status" class="pill idle">esperando</span>
+      </div>
+      <div id="telemetry" class="metric mono">—</div>
+      <small>Actualización cada 2 segundos con <code>Hub.sys.telemetry()</code>.</small>
+    </section>
+
+    <section class="card" aria-labelledby="notes-title">
+      <h2 id="notes-title">Notas persistentes</h2>
+      <form id="note-form" class="note-form">
+        <input id="note-input" type="text" maxlength="160" placeholder="Escribí una nota en KV" autocomplete="off">
+        <button type="submit">Guardar</button>
+      </form>
+      <ul id="notes" class="notes"></ul>
+    </section>
+
+    <section class="card actions" aria-labelledby="actions-title">
+      <h2 id="actions-title">Acciones</h2>
+      <button id="run-heartbeat" class="primary" type="button">Ejecutar Heartbeat</button>
+      <div id="script-state" class="state mono">Script sin iniciar desde esta sesión</div>
+      <button id="notify" type="button">Notificación de prueba</button>
+      <button id="isolation-test" type="button">Probar aislamiento de origen</button>
+    </section>
+
+    <section class="card log-card" aria-labelledby="log-title">
+      <div class="section-head">
+        <h2 id="log-title">Log del puente y bus</h2>
+        <button id="clear-log" class="ghost" type="button">Limpiar</button>
+      </div>
+      <pre id="log" class="log mono" aria-live="polite"></pre>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

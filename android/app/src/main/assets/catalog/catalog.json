@@ -10,6 +10,17 @@
       "size_bytes": 1043,
       "type": "script",
       "version": "0.2.0"
+    },
+    {
+      "description": "Mini-App de prueba: telemetría, notas KV persistentes, bus interno, notificaciones y ejecución de Heartbeat.",
+      "file": "packages/panel_prueba-0.1.0.zip",
+      "id": "panel_prueba",
+      "name": "Panel de Prueba",
+      "preinstall": true,
+      "sha256": "749c4928fa7eacb0f67190b839d18d397264f2333ec45ce81f07d7f47790952a",
+      "size_bytes": 5595,
+      "type": "app",
+      "version": "0.1.0"
     }
   ],
   "schema_version": 1

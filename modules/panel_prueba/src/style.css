@@ -1,0 +1,192 @@
+:root {
+  color-scheme: dark;
+  --bg: #0F1115;
+  --surface: #181B20;
+  --border: #242933;
+  --text: #E5E7EB;
+  --muted: #94A3B8;
+  --idle: #64748B;
+  --ok: #22C55E;
+  --warn: #F59E0B;
+  --error: #EF4444;
+  --accent: #818CF8;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+button, input { font: inherit; }
+
+.shell {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  padding: calc(18px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 12px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+}
+
+.hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.icon {
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
+  background: var(--border);
+}
+
+h1, h2, p { margin: 0; }
+
+h1 { font-size: 1.35rem; line-height: 1.2; }
+h2 { font-size: 1rem; margin-bottom: 12px; }
+p, small { color: var(--muted); }
+code { color: var(--accent); }
+
+.mono {
+  font-family: "Roboto Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.section-head h2 { margin-bottom: 0; }
+
+.pill {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 0.75rem;
+  color: var(--idle);
+}
+
+.pill.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.5); }
+.pill.error { color: var(--error); border-color: rgba(239, 68, 68, 0.55); }
+
+.metric {
+  margin: 14px 0 8px;
+  padding: 13px;
+  border-radius: 12px;
+  background: #101318;
+  border: 1px solid var(--border);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.note-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+input {
+  min-width: 0;
+  color: var(--text);
+  background: #101318;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 12px;
+  outline: none;
+}
+
+input:focus { border-color: var(--accent); }
+
+button {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text);
+  background: #20242C;
+  padding: 10px 13px;
+  cursor: pointer;
+}
+
+button:active { transform: translateY(1px); }
+button:disabled { opacity: 0.55; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #0B0D12; font-weight: 700; }
+button.ghost { background: transparent; padding: 6px 9px; color: var(--muted); }
+
+.notes {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: grid;
+  gap: 8px;
+}
+
+.notes li {
+  border: 1px solid var(--border);
+  background: #101318;
+  border-radius: 12px;
+  padding: 10px 11px;
+  overflow-wrap: anywhere;
+}
+
+.notes small {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.72rem;
+}
+
+.actions {
+  display: grid;
+  gap: 10px;
+}
+
+.actions h2 { margin-bottom: 0; }
+
+.state {
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: #101318;
+}
+
+.state.running { color: var(--ok); border-color: rgba(34, 197, 94, 0.5); }
+.state.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.5); }
+.state.error { color: var(--error); border-color: rgba(239, 68, 68, 0.55); }
+
+.log-card { min-height: 190px; }
+
+.log {
+  min-height: 140px;
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 12px 0 0;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #080A0D;
+  color: #CBD5E1;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+@media (min-width: 620px) {
+  .shell { padding-top: 28px; gap: 14px; }
+  .actions { grid-template-columns: 1fr 1fr; align-items: start; }
+  .actions h2, .actions .state { grid-column: 1 / -1; }
+}

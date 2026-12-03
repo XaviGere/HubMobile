@@ -1,0 +1,15 @@
+{
+  "id": "panel_prueba",
+  "name": "Panel de Prueba",
+  "type": "app",
+  "version": "0.1.0",
+  "description": "Mini-App de prueba: telemetría, notas KV persistentes, bus interno, notificaciones y ejecución de Heartbeat.",
+  "entrypoint": "src/index.html",
+  "permissions": ["kv_storage", "invoke_scripts", "notifications"],
+  "preinstall": true,
+  "thresholds": {
+    "max_temp_c": 42.0,
+    "max_power_ratio": 2.5,
+    "max_ram_mb": 150
+  }
+}
