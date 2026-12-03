@@ -272,9 +272,12 @@ class MiniAppActivity : Activity(), ServiceConnection {
                 return assetLoader.shouldInterceptRequest(uri) ?: errorResponse(404, "Not Found")
             }
             if (!networkAllowed && (uri.scheme == "http" || uri.scheme == "https")) {
+                Log.w(TAG, "Subrecurso bloqueado fuera del origen: ${uri.scheme}://${uri.host.orEmpty()}")
                 return errorResponse(403, "Blocked by module origin policy")
             }
-            return if (uri.scheme == "http" || uri.scheme == "https") null else errorResponse(403, "Blocked scheme")
+            if (uri.scheme == "http" || uri.scheme == "https") return null
+            Log.w(TAG, "Subrecurso bloqueado por esquema no permitido: ${uri.scheme.orEmpty()}")
+            return errorResponse(403, "Blocked scheme")
         }
 
         override fun shouldOverrideUrlLoading(
