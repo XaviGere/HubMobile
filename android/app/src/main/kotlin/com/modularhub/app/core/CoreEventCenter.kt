@@ -10,8 +10,15 @@ object CoreEventCenter {
     @Volatile
     private var sink: EventChannel.EventSink? = null
 
+    @Volatile
+    private var lastCatalogEvent: Map<String, Any>? = null
+
     fun setSink(events: EventChannel.EventSink?) {
         sink = events
+        val catalogEvent = if (events != null) lastCatalogEvent else null
+        if (catalogEvent != null) {
+            mainHandler.post { events?.success(catalogEvent) }
+        }
     }
 
     fun emitLog(pid: Int, moduleId: String, level: String, tsMillis: Long, msg: String) {
@@ -38,6 +45,18 @@ object CoreEventCenter {
                 "ts" to System.currentTimeMillis(),
             ),
         )
+    }
+
+    fun emitCatalogChanged(moduleId: String, action: String) {
+        val event = mapOf(
+            "type" to "catalog",
+            "pid" to 0,
+            "moduleId" to moduleId,
+            "state" to action,
+            "ts" to System.currentTimeMillis(),
+        )
+        lastCatalogEvent = event
+        emit(event)
     }
 
     private fun emit(event: Map<String, Any>) {

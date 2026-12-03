@@ -54,4 +54,62 @@ void main() {
     expect(process.uptimeMs, 2500);
     expect(process.permissions, ['kv_storage']);
   });
+
+  test('parsea un paquete de catálogo instalado y verificado', () {
+    final package = HubCatalogPackage.fromMap({
+      'id': 'heartbeat',
+      'name': 'Heartbeat',
+      'type': 'script',
+      'version': '0.2.0',
+      'description': 'Script de prueba',
+      'sizeBytes': 2048,
+      'sha256': 'a' * 64,
+      'file': 'packages/heartbeat-0.2.0.zip',
+      'preinstall': true,
+      'installedVersion': '0.2.0',
+      'installedSha256': 'a' * 64,
+      'shaVerified': true,
+    });
+
+    expect(package.id, 'heartbeat');
+    expect(package.type, 'script');
+    expect(package.sizeBytes, 2048);
+    expect(package.preinstall, isTrue);
+    expect(package.installed, isTrue);
+    expect(package.hasUpdate, isFalse);
+    expect(package.shaVerified, isTrue);
+  });
+
+  test('parsea un paquete de catálogo no instalado o con actualización', () {
+    final notInstalled = HubCatalogPackage.fromMap({
+      'id': 'backup_kv',
+      'name': 'Backup KV',
+      'type': 'script',
+      'version': '0.9.0',
+      'description': 'Backup nocturno',
+      'sizeBytes': 4096.0,
+      'sha256': 'b' * 64,
+      'file': 'packages/backup_kv-0.9.0.zip',
+    });
+    final outdated = HubCatalogPackage.fromMap({
+      'id': 'heartbeat',
+      'name': 'Heartbeat',
+      'type': 'script',
+      'version': '0.2.0',
+      'description': 'Script de prueba',
+      'sizeBytes': 2048,
+      'sha256': 'a' * 64,
+      'file': 'packages/heartbeat-0.2.0.zip',
+      'installedVersion': '0.1.0',
+      'installedSha256': 'c' * 64,
+      'shaVerified': false,
+    });
+
+    expect(notInstalled.installed, isFalse);
+    expect(notInstalled.hasUpdate, isFalse);
+    expect(notInstalled.sizeBytes, 4096);
+    expect(outdated.installed, isTrue);
+    expect(outdated.hasUpdate, isTrue);
+    expect(outdated.shaVerified, isFalse);
+  });
 }

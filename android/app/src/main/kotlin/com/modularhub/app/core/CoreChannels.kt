@@ -7,13 +7,16 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class CoreChannels(
     private val activity: FlutterActivity,
@@ -23,6 +26,10 @@ class CoreChannels(
     private val eventChannel = EventChannel(messenger, EVENT_CHANNEL)
     private val pendingLock = Any()
     private val pendingCalls = mutableListOf<PendingCall>()
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "core-channel-io")
+    }
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var service: HubCoreService? = null
     private var bound = false
 
@@ -53,6 +60,7 @@ class CoreChannels(
             }
             bound = false
         }
+        ioExecutor.shutdown()
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -68,6 +76,15 @@ class CoreChannels(
             }
             "listProcesses" -> withService(call, result) { core ->
                 listProcesses(core, result)
+            }
+            "listCatalog" -> withService(call, result) { core ->
+                listCatalog(core, result)
+            }
+            "installPackage" -> withService(call, result) { core ->
+                installPackage(core, call, result)
+            }
+            "uninstallPackage" -> withService(call, result) { core ->
+                uninstallPackage(core, call, result)
             }
             else -> result.notImplemented()
         }
@@ -138,6 +155,67 @@ class CoreChannels(
                 )
             },
         )
+    }
+
+    private fun listCatalog(core: HubCoreService, result: MethodChannel.Result) {
+        runCoreIo(result, "catalog_failed") {
+            core.listCatalogPackages().map { state ->
+                mapOf<String, Any?>(
+                    "id" to state.entry.id,
+                    "name" to state.entry.name,
+                    "type" to state.entry.type,
+                    "version" to state.entry.version,
+                    "description" to state.entry.description,
+                    "sizeBytes" to state.entry.sizeBytes,
+                    "sha256" to state.entry.sha256,
+                    "file" to state.entry.file,
+                    "preinstall" to state.entry.preinstall,
+                    "installedVersion" to state.installed?.version,
+                    "installedSha256" to state.installed?.sha256,
+                    "shaVerified" to state.shaVerified,
+                )
+            }
+        }
+    }
+
+    private fun installPackage(core: HubCoreService, call: MethodCall, result: MethodChannel.Result) {
+        val moduleId = call.argument<String>("moduleId")
+        if (moduleId.isNullOrBlank()) {
+            result.error("invalid_args", "moduleId es obligatorio", null)
+            return
+        }
+        runCoreIo(result, "install_failed") {
+            core.installPackage(moduleId)
+            true
+        }
+    }
+
+    private fun uninstallPackage(core: HubCoreService, call: MethodCall, result: MethodChannel.Result) {
+        val moduleId = call.argument<String>("moduleId")
+        if (moduleId.isNullOrBlank()) {
+            result.error("invalid_args", "moduleId es obligatorio", null)
+            return
+        }
+        runCoreIo(result, "uninstall_failed") {
+            core.uninstallPackage(moduleId)
+            true
+        }
+    }
+
+    private fun runCoreIo(
+        result: MethodChannel.Result,
+        errorCode: String,
+        block: () -> Any?,
+    ) {
+        ioExecutor.execute {
+            try {
+                val value = block()
+                mainHandler.post { result.success(value) }
+            } catch (e: Exception) {
+                val message = e.message ?: e.javaClass.simpleName
+                mainHandler.post { result.error(errorCode, message, null) }
+            }
+        }
     }
 
     private fun withService(

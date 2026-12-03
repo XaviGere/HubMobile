@@ -71,6 +71,56 @@ class HubProcessInfo {
   final List<String> permissions;
 }
 
+class HubCatalogPackage {
+  const HubCatalogPackage({
+    required this.id,
+    required this.name,
+    required this.type,
+    required this.version,
+    required this.description,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.file,
+    required this.preinstall,
+    required this.shaVerified,
+    this.installedVersion,
+    this.installedSha256,
+  });
+
+  factory HubCatalogPackage.fromMap(Map<dynamic, dynamic> map) {
+    return HubCatalogPackage(
+      id: map['id'] as String? ?? '',
+      name: map['name'] as String? ?? '',
+      type: map['type'] as String? ?? '',
+      version: map['version'] as String? ?? '',
+      description: map['description'] as String? ?? '',
+      sizeBytes: (map['sizeBytes'] as num?)?.toInt() ?? 0,
+      sha256: map['sha256'] as String? ?? '',
+      file: map['file'] as String? ?? '',
+      preinstall: map['preinstall'] as bool? ?? false,
+      installedVersion: map['installedVersion'] as String?,
+      installedSha256: map['installedSha256'] as String?,
+      shaVerified: map['shaVerified'] as bool? ?? false,
+    );
+  }
+
+  final String id;
+  final String name;
+  final String type;
+  final String version;
+  final String description;
+  final int sizeBytes;
+  final String sha256;
+  final String file;
+  final bool preinstall;
+  final String? installedVersion;
+  final String? installedSha256;
+  final bool shaVerified;
+
+  bool get installed => installedVersion != null;
+  bool get hasUpdate => installed && installedVersion != version;
+}
+
 class HubChannel {
   HubChannel._();
 
@@ -80,12 +130,15 @@ class HubChannel {
   static const _eventChannel = EventChannel('com.modularhub.app/events');
 
   Stream<HubEvent> get events {
-    return _eventChannel
-        .receiveBroadcastStream()
-        .map((event) => HubEvent.fromMap(event as Map<dynamic, dynamic>));
+    return _eventChannel.receiveBroadcastStream().map(
+      (event) => HubEvent.fromMap(event as Map<dynamic, dynamic>),
+    );
   }
 
-  Future<int> startScript(String moduleId, [Map<String, dynamic> args = const {}]) async {
+  Future<int> startScript(
+    String moduleId, [
+    Map<String, dynamic> args = const {},
+  ]) async {
     final pid = await _methodChannel.invokeMethod<int>('startScript', {
       'moduleId': moduleId,
       'argsJson': jsonEncode(args),
@@ -97,14 +150,41 @@ class HubChannel {
   }
 
   Future<bool> stopScript(int pid) async {
-    final stopped = await _methodChannel.invokeMethod<bool>('stopScript', {'pid': pid});
+    final stopped = await _methodChannel.invokeMethod<bool>('stopScript', {
+      'pid': pid,
+    });
     return stopped ?? false;
   }
 
   Future<List<HubProcessInfo>> listProcesses() async {
-    final raw = await _methodChannel.invokeMethod<List<dynamic>>('listProcesses');
+    final raw = await _methodChannel.invokeMethod<List<dynamic>>(
+      'listProcesses',
+    );
     return (raw ?? const [])
         .map((item) => HubProcessInfo.fromMap(item as Map<dynamic, dynamic>))
         .toList(growable: false);
+  }
+
+  Future<List<HubCatalogPackage>> listCatalog() async {
+    final raw = await _methodChannel.invokeMethod<List<dynamic>>('listCatalog');
+    return (raw ?? const [])
+        .map((item) => HubCatalogPackage.fromMap(item as Map<dynamic, dynamic>))
+        .toList(growable: false);
+  }
+
+  Future<bool> installPackage(String moduleId) async {
+    final installed = await _methodChannel.invokeMethod<bool>(
+      'installPackage',
+      {'moduleId': moduleId},
+    );
+    return installed ?? false;
+  }
+
+  Future<bool> uninstallPackage(String moduleId) async {
+    final uninstalled = await _methodChannel.invokeMethod<bool>(
+      'uninstallPackage',
+      {'moduleId': moduleId},
+    );
+    return uninstalled ?? false;
   }
 }

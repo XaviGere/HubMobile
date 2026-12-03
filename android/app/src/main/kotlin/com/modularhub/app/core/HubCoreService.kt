@@ -195,10 +195,15 @@ class HubCoreService : Service() {
 
     fun listCatalogPackages(): List<CatalogPackageState> = installer.listCatalog()
 
-    fun installPackage(moduleId: String): InstalledModule = installer.install(moduleId)
+    fun installPackage(moduleId: String): InstalledModule {
+        val installed = installer.install(moduleId)
+        CoreEventCenter.emitCatalogChanged(moduleId, "installed")
+        return installed
+    }
 
     fun uninstallPackage(moduleId: String) {
         installer.uninstall(moduleId)
+        CoreEventCenter.emitCatalogChanged(moduleId, "uninstalled")
     }
 
     private fun installPreinstallsIfNeeded() {
@@ -206,6 +211,9 @@ class HubCoreService : Service() {
             val installed = installer.installPreinstallsIfEmpty()
             if (installed.isNotEmpty()) {
                 Log.i(TAG, "Módulos preinstalados: ${installed.joinToString(",") { it.id }}")
+                for (module in installed) {
+                    CoreEventCenter.emitCatalogChanged(module.id, "installed")
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "No se pudieron instalar los módulos preinstalados", e)

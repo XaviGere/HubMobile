@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
+import 'package:flutter/foundation.dart'
+    show debugPrint, defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 
 import 'platform/hub_channel.dart';
@@ -86,16 +87,26 @@ class HubScript {
 }
 
 class StorePackage {
-  StorePackage(this.id, this.name, this.type, this.available, this.sizeKb,
-      {this.installed});
+  StorePackage(
+    this.id,
+    this.name,
+    this.type,
+    this.available,
+    this.sizeKb, {
+    this.installed,
+    bool? shaVerified,
+    this.sha256 = '',
+  }) : shaVerified = shaVerified ?? installed != null;
   final String id, name, type, available; // type: APP | SCRIPT
   final int sizeKb;
+  final String sha256;
+  final bool shaVerified;
   String? installed;
   bool busy = false;
   bool get hasUpdate => installed != null && installed != available;
 }
 
-bool _usesRealHeartbeatBackend() =>
+bool _usesNativeAndroidBackend() =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 class HubState extends ChangeNotifier {
@@ -108,22 +119,24 @@ class HubState extends ChangeNotifier {
     _log(crashed, 'ERROR', 'ConnectionError: HTTPSConnectionPool timeout');
     _log(crashed, 'WARN', 'Reintento ${crashed.retries}/3 agotado');
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
-    if (_useRealHeartbeat) {
+    if (_useNativeBackend) {
       final heartbeatScript = scripts.firstWhere((s) => s.id == 'heartbeat');
-      _heartbeatEventSub = HubChannel.instance.events.listen(
-        _onHeartbeatEvent,
+      _coreEventSub = HubChannel.instance.events.listen(
+        _onCoreEvent,
         onError: (Object error) {
           _log(heartbeatScript, 'ERROR', 'Canal de eventos nativo: $error');
           notifyListeners();
         },
       );
+      unawaited(refreshStoreCatalog());
     }
   }
 
   final _rnd = Random(7);
   Timer? _timer;
-  final bool _useRealHeartbeat = _usesRealHeartbeatBackend();
-  StreamSubscription<HubEvent>? _heartbeatEventSub;
+  final bool _useNativeBackend = _usesNativeAndroidBackend();
+  StreamSubscription<HubEvent>? _coreEventSub;
+  Future<void>? _storeCatalogRefreshTail;
   int? _heartbeatPid;
   DateTime? _heartbeatStartedAt;
 
@@ -210,7 +223,7 @@ class HubState extends ChangeNotifier {
       id: 'heartbeat',
       name: 'Heartbeat',
       description: 'Script de prueba: cuenta latidos, guarda el contador en KV y emite logs en los 4 niveles.',
-      status: _usesRealHeartbeatBackend() ? RunStatus.idle : RunStatus.running,
+      status: _usesNativeAndroidBackend() ? RunStatus.idle : RunStatus.running,
       baseRam: 24,
       env: {'INTERVAL_SEC': '1', 'LOG_LEVEL': 'INFO'},
       permissions: ['kv_storage'],
@@ -218,7 +231,8 @@ class HubState extends ChangeNotifier {
     HubScript(
       id: 'sensor_poller',
       name: 'Sensor Poller',
-      description: 'Lee temperatura y humedad de un ESP32 y publica el promedio.',
+      description:
+          'Lee temperatura y humedad de un ESP32 y publica el promedio.',
       status: RunStatus.idle,
       baseRam: 31,
       env: {'ESP32_HOST': 'esp32-patio.local', 'MQTT_TOKEN': 'sk-live-91ab'},
@@ -227,26 +241,87 @@ class HubState extends ChangeNotifier {
     HubScript(
       id: 'scraper_precios',
       name: 'Scraper Precios',
-      description: 'Descarga listas de precios de proveedores y detecta cambios.',
+      description:
+          'Descarga listas de precios de proveedores y detecta cambios.',
       status: RunStatus.crashed,
       retries: 3,
       baseRam: 58,
-      env: {'PROVIDER_URL': 'https://proveedor.example', 'API_KEY': 'abc123secret'},
+      env: {
+        'PROVIDER_URL': 'https://proveedor.example',
+        'API_KEY': 'abc123secret',
+      },
       permissions: ['kv_storage', 'notifications'],
     ),
   ];
 
-  final packages = <StorePackage>[
-    StorePackage('panel_prueba', 'Panel de prueba', 'APP', '0.1.0', 84, installed: '0.1.0'),
-    StorePackage('mapa_comercios', 'Mapa Comercios', 'APP', '1.3.0', 1840, installed: '1.2.0'),
-    StorePackage('notas', 'Notas', 'APP', '0.3.2', 120, installed: '0.3.2'),
-    StorePackage('control_esp32', 'Control ESP32', 'APP', '0.2.0', 210, installed: '0.2.0'),
-    StorePackage('calc_consumo', 'Calculadora de Consumo', 'APP', '1.0.0', 96),
-    StorePackage('heartbeat', 'Heartbeat', 'SCRIPT', '0.1.0', 4, installed: '0.1.0'),
-    StorePackage('sensor_poller', 'Sensor Poller', 'SCRIPT', '0.4.0', 9, installed: '0.4.0'),
-    StorePackage('scraper_precios', 'Scraper Precios', 'SCRIPT', '1.1.0', 14, installed: '1.0.2'),
-    StorePackage('backup_kv', 'Backup KV Nocturno', 'SCRIPT', '0.9.0', 6),
-  ];
+  final packages = _usesNativeAndroidBackend()
+      ? <StorePackage>[]
+      : <StorePackage>[
+          StorePackage(
+            'panel_prueba',
+            'Panel de prueba',
+            'APP',
+            '0.1.0',
+            84,
+            installed: '0.1.0',
+          ),
+          StorePackage(
+            'mapa_comercios',
+            'Mapa Comercios',
+            'APP',
+            '1.3.0',
+            1840,
+            installed: '1.2.0',
+          ),
+          StorePackage(
+            'notas',
+            'Notas',
+            'APP',
+            '0.3.2',
+            120,
+            installed: '0.3.2',
+          ),
+          StorePackage(
+            'control_esp32',
+            'Control ESP32',
+            'APP',
+            '0.2.0',
+            210,
+            installed: '0.2.0',
+          ),
+          StorePackage(
+            'calc_consumo',
+            'Calculadora de Consumo',
+            'APP',
+            '1.0.0',
+            96,
+          ),
+          StorePackage(
+            'heartbeat',
+            'Heartbeat',
+            'SCRIPT',
+            '0.1.0',
+            4,
+            installed: '0.1.0',
+          ),
+          StorePackage(
+            'sensor_poller',
+            'Sensor Poller',
+            'SCRIPT',
+            '0.4.0',
+            9,
+            installed: '0.4.0',
+          ),
+          StorePackage(
+            'scraper_precios',
+            'Scraper Precios',
+            'SCRIPT',
+            '1.1.0',
+            14,
+            installed: '1.0.2',
+          ),
+          StorePackage('backup_kv', 'Backup KV Nocturno', 'SCRIPT', '0.9.0', 6),
+        ];
 
   // ---- Acciones de scripts ----
   void start(HubScript s) {
@@ -255,7 +330,7 @@ class HubState extends ChangeNotifier {
     s.uptime = Duration.zero;
     s.retries = 0;
     s.ramMb = s.baseRam * 0.6;
-    if (_useRealHeartbeat && s.id == 'heartbeat') {
+    if (_useNativeBackend && s.id == 'heartbeat') {
       unawaited(_startRealHeartbeat(s));
     } else {
       _log(s, 'INFO', 'Proceso iniciado (pid ${1000 + _rnd.nextInt(8999)})');
@@ -265,7 +340,7 @@ class HubState extends ChangeNotifier {
 
   void stop(HubScript s) {
     if (s.status != RunStatus.running) return;
-    if (_useRealHeartbeat && s.id == 'heartbeat') {
+    if (_useNativeBackend && s.id == 'heartbeat') {
       unawaited(_stopRealHeartbeat(s));
       return;
     }
@@ -276,7 +351,7 @@ class HubState extends ChangeNotifier {
   }
 
   void restart(HubScript s) {
-    if (_useRealHeartbeat && s.id == 'heartbeat') {
+    if (_useNativeBackend && s.id == 'heartbeat') {
       s.restarts++;
       unawaited(_restartRealHeartbeat(s));
       return;
@@ -288,7 +363,7 @@ class HubState extends ChangeNotifier {
 
   void killAll() {
     for (final s in scripts.where((s) => s.status == RunStatus.running)) {
-      if (_useRealHeartbeat && s.id == 'heartbeat') {
+      if (_useNativeBackend && s.id == 'heartbeat') {
         unawaited(_stopRealHeartbeat(s));
         continue;
       }
@@ -314,13 +389,72 @@ class HubState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> refreshStoreCatalog() {
+    if (!_useNativeBackend) return Future<void>.value();
+    final tail = _storeCatalogRefreshTail ?? Future<void>.value();
+    final next = tail.then((_) => _refreshStoreCatalogNow());
+    _storeCatalogRefreshTail = next;
+    return next;
+  }
+
+  Future<void> _refreshStoreCatalogNow() async {
+    try {
+      final catalog = await HubChannel.instance.listCatalog();
+      final busyIds = packages.where((p) => p.busy).map((p) => p.id).toSet();
+      final refreshed = catalog
+          .map((item) {
+            final package = StorePackage(
+              item.id,
+              item.name,
+              item.type.toUpperCase(),
+              item.version,
+              (item.sizeBytes / 1024).ceil(),
+              installed: item.installedVersion,
+              shaVerified: item.shaVerified,
+              sha256: item.sha256,
+            );
+            package.busy = busyIds.contains(item.id);
+            return package;
+          })
+          .toList(growable: false);
+      packages
+        ..clear()
+        ..addAll(refreshed);
+      notifyListeners();
+    } catch (error) {
+      debugPrint('No se pudo cargar el catálogo nativo: $error');
+    }
+  }
+
   Future<void> install(StorePackage p) async {
+    if (p.busy) return;
     p.busy = true;
     notifyListeners();
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    p.installed = p.available;
-    p.busy = false;
-    notifyListeners();
+    try {
+      if (_useNativeBackend) {
+        final installed = await HubChannel.instance.installPackage(p.id);
+        if (!installed) {
+          throw StateError('El core no confirmó la instalación de ${p.id}');
+        }
+        _setPackageBusy(p.id, false);
+        await refreshStoreCatalog();
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        p.installed = p.available;
+      }
+    } catch (error) {
+      debugPrint('No se pudo instalar ${p.id}: $error');
+    } finally {
+      _setPackageBusy(p.id, false);
+      p.busy = false;
+      notifyListeners();
+    }
+  }
+
+  void _setPackageBusy(String packageId, bool busy) {
+    for (final package in packages.where((item) => item.id == packageId)) {
+      package.busy = busy;
+    }
   }
 
   Future<void> _startRealHeartbeat(HubScript s) async {
@@ -369,11 +503,16 @@ class HubState extends ChangeNotifier {
     if (s.status == RunStatus.running) {
       await _stopRealHeartbeat(s);
       final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (s.status == RunStatus.running && DateTime.now().isBefore(deadline)) {
+      while (s.status == RunStatus.running &&
+          DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 150));
       }
       if (s.status == RunStatus.running) {
-        _log(s, 'ERROR', 'No se pudo reiniciar: el proceso anterior sigue activo');
+        _log(
+          s,
+          'ERROR',
+          'No se pudo reiniciar: el proceso anterior sigue activo',
+        );
         notifyListeners();
         return;
       }
@@ -385,8 +524,16 @@ class HubState extends ChangeNotifier {
     await _startRealHeartbeat(s);
   }
 
+  void _onCoreEvent(HubEvent event) {
+    if (event.type == 'catalog') {
+      unawaited(refreshStoreCatalog());
+      return;
+    }
+    _onHeartbeatEvent(event);
+  }
+
   void _onHeartbeatEvent(HubEvent event) {
-    if (!_useRealHeartbeat || event.moduleId != 'heartbeat') return;
+    if (!_useNativeBackend || event.moduleId != 'heartbeat') return;
     final knownPid = _heartbeatPid;
     if (knownPid != null && event.pid != knownPid) return;
     final s = scripts.firstWhere((script) => script.id == 'heartbeat');
@@ -423,16 +570,23 @@ class HubState extends ChangeNotifier {
   void _tick() {
     var running = 0;
     for (final s in scripts) {
-      if (s.status != RunStatus.running) continue;
+      if (s.status != RunStatus.running) {
+        continue;
+      }
       running++;
       s._tick++;
       s.uptime += const Duration(seconds: 1);
       s.cpuSeconds += 0.05 + _rnd.nextDouble() * 0.1;
-      s.ramMb = (s.ramMb + (s.baseRam - s.ramMb) * 0.2 + (_rnd.nextDouble() - 0.5) * 2)
-          .clamp(4, 999);
+      s.ramMb =
+          (s.ramMb +
+                  (s.baseRam - s.ramMb) * 0.2 +
+                  (_rnd.nextDouble() - 0.5) * 2)
+              .clamp(4, 999);
       s.ramHistory.add(s.ramMb);
-      if (s.ramHistory.length > 40) s.ramHistory.removeAt(0);
-      if (_useRealHeartbeat && s.id == 'heartbeat') {
+      if (s.ramHistory.length > 40) {
+        s.ramHistory.removeAt(0);
+      }
+      if (_useNativeBackend && s.id == 'heartbeat') {
         final startedAt = _heartbeatStartedAt;
         if (startedAt != null) {
           s.uptime = DateTime.now().difference(startedAt);
@@ -442,26 +596,39 @@ class HubState extends ChangeNotifier {
       final r = _rnd.nextDouble();
       if (s.id == 'heartbeat') {
         _log(s, 'INFO', 'tick #${s._tick}');
-        if (s._tick % 5 == 0) _log(s, 'DATA', '{"count": ${s._tick}, "kv": "ok"}');
-        if (r < 0.06) _log(s, 'WARN', 'Latencia de KV alta: ${(80 + r * 900).round()} ms');
-        if (r > 0.97) _log(s, 'ERROR', 'Error simulado (modo prueba)');
+        if (s._tick % 5 == 0) {
+          _log(s, 'DATA', '{"count": ${s._tick}, "kv": "ok"}');
+        }
+        if (r < 0.06) {
+          _log(s, 'WARN', 'Latencia de KV alta: ${(80 + r * 900).round()} ms');
+        }
+        if (r > 0.97) {
+          _log(s, 'ERROR', 'Error simulado (modo prueba)');
+        }
       } else if (r < 0.4) {
-        _log(s, r < 0.3 ? 'INFO' : 'DATA',
-            r < 0.3 ? 'Leyendo sensor…' : '{"temp": ${(21 + r * 10).toStringAsFixed(1)}}');
+        _log(
+          s,
+          r < 0.3 ? 'INFO' : 'DATA',
+          r < 0.3
+              ? 'Leyendo sensor…'
+              : '{"temp": ${(21 + r * 10).toStringAsFixed(1)}}',
+        );
       }
     }
     final activeApps = apps.where((a) => a.active).length;
     final load = running + activeApps;
     final targetTemp = 33.5 + load * 0.9;
     tempC += (targetTemp - tempC) * 0.05 + (_rnd.nextDouble() - 0.5) * 0.05;
-    powerPct = load == 0 ? 2 + _rnd.nextDouble() * 2 : load * 9 + _rnd.nextDouble() * 4;
+    powerPct = load == 0
+        ? 2 + _rnd.nextDouble() * 2
+        : load * 9 + _rnd.nextDouble() * 4;
     notifyListeners();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    unawaited(_heartbeatEventSub?.cancel() ?? Future<void>.value());
+    unawaited(_coreEventSub?.cancel() ?? Future<void>.value());
     super.dispose();
   }
 }
