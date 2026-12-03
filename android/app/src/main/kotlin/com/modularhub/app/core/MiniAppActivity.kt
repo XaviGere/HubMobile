@@ -323,7 +323,7 @@ class MiniAppActivity : Activity(), ServiceConnection {
             } catch (e: IllegalArgumentException) {
                 return null
             }
-            if (!decoded.startsWith("/") || decoded.contains('\u0000')) return null
+            if (decoded.contains('\u0000')) return null
             val relative = decoded.removePrefix("/")
             if (relative.isEmpty()) return null
             val candidate = try {
