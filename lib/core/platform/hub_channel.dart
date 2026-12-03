@@ -187,4 +187,12 @@ class HubChannel {
     );
     return uninstalled ?? false;
   }
+
+  Future<bool> openMiniApp(String moduleId) async {
+    final opened = await _methodChannel.invokeMethod<bool>(
+      'openMiniApp',
+      {'moduleId': moduleId},
+    );
+    return opened ?? false;
+  }
 }

@@ -87,6 +87,7 @@ flutter {
 }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.17.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

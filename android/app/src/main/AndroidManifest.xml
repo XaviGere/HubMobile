@@ -37,6 +37,13 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
+        <activity
+            android:name=".core.MiniAppActivity"
+            android:exported="false"
+            android:theme="@style/MiniAppTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true" />
+
         <service
             android:name=".core.HubCoreService"
             android:exported="false"

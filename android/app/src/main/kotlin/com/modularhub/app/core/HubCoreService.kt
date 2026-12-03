@@ -30,6 +30,14 @@ import com.modularhub.app.modules.SQLiteModuleRegistry
 import com.modularhub.app.worker.PythonWorkerService
 import java.util.concurrent.Executors
 
+data class MiniAppSession(
+    val pid: Int,
+    val moduleId: String,
+    val moduleDir: String,
+    val entrypoint: String,
+    val permissions: Set<String>,
+)
+
 class HubCoreService : Service() {
     private val bus = InMemoryBus()
     private val processTable = ProcessTable(bus)
@@ -192,6 +200,26 @@ class HubCoreService : Service() {
     }
 
     fun listProcesses(): List<ProcessEntry> = processTable.list()
+
+    fun openMiniAppSession(moduleId: String): MiniAppSession {
+        val prepared = installer.prepareMiniApp(moduleId)
+        val pid = processTable.register(
+            moduleId = prepared.moduleId,
+            kind = ProcessKind.APP,
+            permissions = prepared.permissions,
+        )
+        return MiniAppSession(
+            pid = pid,
+            moduleId = prepared.moduleId,
+            moduleDir = prepared.moduleDir,
+            entrypoint = prepared.entrypoint,
+            permissions = prepared.permissions,
+        )
+    }
+
+    fun closeMiniAppSession(pid: Int) {
+        processTable.unregister(pid)
+    }
 
     fun listCatalogPackages(): List<CatalogPackageState> = installer.listCatalog()
 

@@ -17,6 +17,13 @@ data class PreparedScript(
     val permissions: Set<String>,
 )
 
+data class PreparedMiniApp(
+    val moduleId: String,
+    val moduleDir: String,
+    val entrypoint: String,
+    val permissions: Set<String>,
+)
+
 data class CatalogPackageState(
     val entry: CatalogPackage,
     val installed: InstalledModule?,
@@ -117,19 +124,34 @@ class ModuleInstaller(
     }
 
     fun prepareScript(moduleId: String): PreparedScript {
+        val prepared = prepareInstalledModule(moduleId, "script")
+        return PreparedScript(moduleId, prepared.entrypointFile.absolutePath, prepared.manifest.permissions)
+    }
+
+    fun prepareMiniApp(moduleId: String): PreparedMiniApp {
+        val prepared = prepareInstalledModule(moduleId, "app")
+        return PreparedMiniApp(
+            moduleId = moduleId,
+            moduleDir = prepared.moduleDir.absolutePath,
+            entrypoint = prepared.manifest.entrypoint,
+            permissions = prepared.manifest.permissions,
+        )
+    }
+
+    private fun prepareInstalledModule(moduleId: String, expectedType: String): PreparedModuleEntrypoint {
         ManifestValidator.validateModuleId(moduleId)
         val installed = registry.get(moduleId)
             ?: throw ModuleInstallException("El módulo '$moduleId' no está instalado")
-        if (installed.type != "script") {
-            throw ModuleInstallException("El módulo '$moduleId' no es de tipo script")
+        if (installed.type != expectedType) {
+            throw ModuleInstallException("El módulo '$moduleId' no es de tipo $expectedType")
         }
         val moduleDir = resolveExistingModuleDir(moduleId)
         if (!moduleDir.isDirectory) {
             throw ModuleInstallException("El módulo '$moduleId' no tiene archivos instalados")
         }
         val manifest = ManifestValidator.validate(installed.manifestJson, moduleDir, moduleId)
-        val script = resolveEntrypointFile(moduleDir, manifest.entrypoint)
-        return PreparedScript(moduleId, script.absolutePath, manifest.permissions)
+        val entrypointFile = resolveEntrypointFile(moduleDir, manifest.entrypoint)
+        return PreparedModuleEntrypoint(moduleDir, manifest, entrypointFile)
     }
 
     private fun replaceAndRegister(staging: File, target: File, record: InstalledModule) {
@@ -162,6 +184,12 @@ class ModuleInstaller(
             throw e
         }
     }
+
+    private data class PreparedModuleEntrypoint(
+        val moduleDir: File,
+        val manifest: ValidatedManifest,
+        val entrypointFile: File,
+    )
 
     private fun moduleDirFor(moduleId: String): File {
         return File(File(filesDir, MODULES_DIR_NAME), moduleId)

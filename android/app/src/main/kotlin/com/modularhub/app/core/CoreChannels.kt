@@ -86,6 +86,7 @@ class CoreChannels(
             "uninstallPackage" -> withService(call, result) { core ->
                 uninstallPackage(core, call, result)
             }
+            "openMiniApp" -> openMiniApp(call, result)
             else -> result.notImplemented()
         }
     }
@@ -199,6 +200,21 @@ class CoreChannels(
         runCoreIo(result, "uninstall_failed") {
             core.uninstallPackage(moduleId)
             true
+        }
+    }
+
+    private fun openMiniApp(call: MethodCall, result: MethodChannel.Result) {
+        val moduleId = call.argument<String>("moduleId")
+        if (moduleId.isNullOrBlank()) {
+            result.error("invalid_args", "moduleId es obligatorio", null)
+            return
+        }
+        if (!ensureCoreStarted(result)) return
+        try {
+            activity.startActivity(MiniAppActivity.createIntent(activity, moduleId))
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("open_miniapp_failed", e.message ?: e.javaClass.simpleName, null)
         }
     }
 
