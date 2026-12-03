@@ -113,3 +113,67 @@ Los nombres usan solo `[a-zA-Z0-9_]` (sin puntos), porque muchos clientes LLM re
   - Efecto: Envía comandos hacia dispositivos ESP32 conectados al broker.
 - **Herramientas Dinámicas (`mod__<module_id>__<tool_name>`)**
   - Expuestas automáticamente desde el campo `mcp_tools` del `manifest.json` de cada módulo instalado.
+
+---
+
+## 4. Contratos de Capacidades Avanzadas (Roadmap — ver `docs/ARCHITECTURE.md` §7 y §8)
+
+> Estos contratos fijan los nombres desde ahora para que nada choque más adelante. Hasta que cada sub-sistema se implemente, el `SyscallDispatcher` responde `-32601` (pero sigue chequeando el permiso primero: sin permiso → `-32001`).
+
+### 4.1. Permisos nuevos
+
+| Permiso | Riesgo | Notas |
+|---|---|---|
+| `ui_automation` | **Alto** | Lee y controla otras apps. Requiere activación manual en Ajustes → Accesibilidad. No se concede a scripts en el intérprete compartido (ver ARCHITECTURE §7). |
+| `headless_browser` | Medio | Máx. 2 WebViews off-screen simultáneos por defecto. |
+| `local_ai` | **Alto** (recursos) | Puede ocupar 2–3 GB de RAM; sujeto al Watchdog térmico. |
+| `widgets` | Bajo | Actualiza widgets de pantalla de inicio. |
+| `network` | Medio | Declarativo en v1 (Python abre sockets sin mediación). Uso sólo en redes propias o autorizadas. |
+
+### 4.2. Métodos nuevos del SDK
+
+| Método | Permiso | Descripción |
+|---|---|---|
+| `ui.findText` | `ui_automation` | `{text, package?}` → lista de nodos `{node_id, text, bounds, package}`. |
+| `ui.clickNode` | `ui_automation` | `{node_id}` → hace clic (`performAction`) en el nodo. |
+| `ui.tap` / `ui.swipe` | `ui_automation` | `{x, y}` / `{x1, y1, x2, y2, duration_ms}` → gesto (`dispatchGesture`). |
+| `browser.open` | `headless_browser` | `{url, user_agent?: "mobile" \| "desktop"}` → `{page_id}`. Sesión y cookies aisladas por `pid`. |
+| `browser.eval` | `headless_browser` | `{page_id, script}` → resultado de `evaluateJavascript`. |
+| `browser.waitFor` / `browser.fill` / `browser.click` | `headless_browser` | `{page_id, selector, value?, timeout_ms?}`. |
+| `browser.dom` / `browser.close` | `headless_browser` | `{page_id}` → HTML renderizado / libera la instancia. |
+| `ai.infer` | `local_ai` | `{model_id, prompt, allow_tools?: bool, max_tokens?}` → `{text, tool_calls[]}`. Con `allow_tools`, el modelo puede invocar `mcp_tools` de otros módulos habilitados en `Perfil` (cada una corre con el `pid` de su módulo). |
+| `ai.classifyImage` | `local_ai` | `{model_id, image_path}` → etiquetas con score. `image_path` debe estar dentro del sandbox del módulo. |
+| `widget.update` | `widgets` | `{widget_id, data}` → guarda el snapshot y refresca el widget. |
+
+En Python: `hub.ui.find_text(...)`, `hub.browser.open(...)` (devuelve un objeto `page` con `fill/click/dom/close`), `hub.ai.infer(...)`, `hub.widget.update(...)`. En JS: `Hub.ui.findText(...)`, etc.
+
+### 4.3. Campos nuevos de `manifest.json`
+
+```json
+{
+  "type": "script",
+  "target": "auto",
+  "triggers": [
+    { "type": "daily", "at": "07:00" },
+    { "type": "interval", "minutes": 30 }
+  ],
+  "widgets": [
+    { "id": "noticias", "title": "Noticias de la mañana", "size": "4x2" }
+  ],
+  "ui_automation": { "packageNames": ["com.example.app"] }
+}
+```
+
+- `type`: se suma `"model"` para modelos de IA descargables desde la `Store` (sin `entrypoint`; con `model_format`: `"litertlm"` | `"tflite"`, `size_mb` y `min_ram_gb`).
+- `target`: `"local"` (default) | `"remote_pc"` | `"auto"` — ver ARCHITECTURE §8.
+- `triggers`: ejecuciones programadas vía `WorkManager` (hora aproximada por Doze).
+- `widgets`: widgets que el módulo puede actualizar con `widget.update`.
+- `ui_automation.packageNames`: lista blanca de apps que el módulo puede controlar; vacía o ausente = ninguna.
+
+### 4.4. Protocolo de delegación a PC (`hub/<device_id>/jobs/*`)
+
+- **Request** (`jobs/req`): `{"job_id", "pid", "module_id", "version", "sha256", "args", "token"}` — **nunca** incluye código.
+- **Log** (`jobs/log`): `{"job_id", "pid", "level", "ts", "msg"}`.
+- **Response** (`jobs/res`): `{"job_id", "pid", "state": "STOPPED" | "CRASHED", "detail"}`.
+- **Syscall remota:** la PC reenvía las llamadas `hub.*` del script como el mismo JSON-RPC 2.0 del §2 por `jobs/syscall`, y el teléfono responde tras pasar por el `SyscallDispatcher`.
+- **Heartbeat** (`hub/<device_id>/pc/heartbeat`): `{"worker_id", "ts", "modules": [{"id", "version", "sha256"}]}`; `target: "auto"` usa la PC sólo si el último heartbeat tiene < 500 ms de latencia y el módulo está con la misma versión y SHA-256.

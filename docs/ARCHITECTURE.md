@@ -87,4 +87,70 @@ El sistema nace como un orquestador sobre Android/Kotlin (v1), pero debe incorpo
 Sobre las primitivas anteriores, la v2 incorporará sin modificar el contrato de los módulos:
 - **Scheduler Cooperativo / Time-Slicing:** Planificador interno con estados de proceso (`READY`, `RUNNING`, `SUSPENDED`, `THROTTLED`) y cuotas de CPU por `pid`.
 - **Auditoría y Cuotas por Syscall:** Rate-limiting y contabilización exacta de tráfico de red, lecturas/escrituras SQLite y publicaciones MQTT por `pid`.
-- **Runtime WebAssembly (WAMR/Wasmtime) opcional:** Soporte para módulos compilados con aislamiento estricto de memoria lineal y *fuel metering* de instrucciones.
+- **Runtime WebAssembly (WAMR/Wasmtime) opcional:** Soporte para módulos compilados con aislamiento estricto de memoria lineal y *fuel metering* de instrucciones. **No es el motor principal**: Python (Chaquopy) + WebViews siguen siendo el camino por defecto porque permiten escribir un scraper o una automatización en minutos; WASM queda reservado para módulos de terceros que necesiten aislamiento fuerte (ver límite conocido arriba).
+- **Proceso por script para permisos de alto riesgo:** los scripts que declaren `ui_automation`, `local_ai` o `headless_browser` correrán en su propio proceso/intérprete (`:python_worker_<n>`), para que el `pid` vuelva a ser una frontera de seguridad real (ver §7).
+
+---
+
+## 7. Roadmap de Capacidades Avanzadas (v2 / v3 — Sub-sistemas Nativos)
+
+Las siguientes capacidades no se implementan mediante librerías pesadas dentro de Chaquopy, sino como **Servicios Nativos del Micro-Kernel en Kotlin** expuestos como syscalls estándar a Mini-Apps (`window.Hub`) y Scripts (`hub`). Todas entran por el `SyscallDispatcher` (§6) y sus contratos viven en `docs/SDK-MCP-CONTRACT.md` §4.
+
+1. **Automatización de Interfaz del Sistema (`ui.*` — Control de otras Apps):**
+   - **Implementación nativa:** `HubAccessibilityService` (Android `AccessibilityService`) con `canRetrieveWindowContent="true"` y `canPerformGestures="true"`.
+   - **Capacidades:** Lectura del árbol de nodos (`AccessibilityNodeInfo`), búsqueda por texto/ID, clics programáticos (`performAction`) y gestos táctiles (`dispatchGesture`). Cubre el caso "clicker automático y triggers".
+   - **Seguridad:** Requiere permiso explícito `"ui_automation"` en `manifest.json`, lista blanca opcional de paquetes objetivo (`packageNames`) y activación manual del usuario en Ajustes de Accesibilidad de Android.
+
+2. **Automatización Web Headless (`browser.*` — Alternativa nativa a Selenium/Playwright):**
+   - **Implementación nativa:** Pool de instancias `android.webkit.WebView` off-screen (Chromium del sistema) gestionadas en Kotlin.
+   - **Capacidades:** Navegación con sesiones/cookies aisladas por `pid`, inyección y evaluación de JavaScript (`evaluateJavascript`), espera por selectores DOM y extracción de contenido dinámico renderizado. Para el script se siente como Playwright (`page = hub.browser.open(url)`, `page.fill`, `page.click`, `page.dom()`).
+   - **Seguridad:** Permiso `"headless_browser"`, límite máximo de instancias simultáneas (default: 2) y liberación automática al finalizar el `pid`.
+
+3. **Inferencia de IA Local (`ai.*` — Ejecución On-Device, bidireccional):**
+   - **Implementación nativa:** Motor **Google LiteRT / LiteRT-LM** (`com.google.ai.edge.litertlm:litertlm-android`) con aceleración por GPU (OpenCL) y NPU del SoC.
+   - **Gestión de modelos:** Los modelos cuantizados (`.litertlm` / `.tflite` en INT4/Q8) se distribuyen como paquetes descargables desde la pestaña `Store` (tipo `MODEL`) hacia el almacenamiento interno del Hub (nunca empaquetados dentro del APK).
+   - **Control de recursos:** Permiso `"local_ai"`, propietario único de sesión (*Single-Owner Executor*) con cola de inferencia y reutilización de KV-cache entre turnos, y suspensión automática por Watchdog si la temperatura de batería supera el umbral térmico configurado. Modelos de ~2B–4B parámetros requieren un teléfono con 8 GB de RAM o más.
+   - **Bidireccional (IA → Apps):** con `allow_tools`, el modelo local puede invocar las `mcp_tools` de los módulos instalados a través del mismo registro que usa el servidor MCP (`mod__<id>__<tool>`). Cada herramienta se ejecuta con el `pid` y los permisos **de su propio módulo**, nunca con los del que hizo la consulta, y el usuario habilita en `Perfil` qué módulos exponen herramientas a la IA local.
+
+4. **Widgets de pantalla de inicio (`widget.*`):**
+   - **Implementación nativa:** `AppWidgetProvider` de Android (vía `home_widget` en Flutter) que lee un snapshot de SQLite/`SharedPreferences` **sin abrir la app**.
+   - **Uso:** un script (ej. noticias matutinas, estado de sensores ESP32) termina y llama `widget.update(widget_id, data)`. Permiso `"widgets"`.
+   - **Nombre:** se usa `widget.*` y no `ui.updateWidget` para no mezclarlo con `ui.*`, que exige el permiso de alto riesgo `ui_automation`.
+
+5. **Ejecución programada (`triggers` en `manifest.json`):**
+   - **Implementación nativa:** `WorkManager` (tareas periódicas o a hora fija, ej. 07:00) que arranca el script en el worker aunque la app esté cerrada.
+   - **Uso:** scraper de noticias matutino → guarda en KV → `widget.update`. Respeta los umbrales de batería/temperatura y las restricciones de Doze de Android (la hora es aproximada, no exacta al segundo).
+
+6. **Red local y auditoría de seguridad (scripts Python con permiso `network`):**
+   - **Se puede:** sockets TCP/UDP, escaneo de puertos, *banner grabbing* y descubrimiento ARP/mDNS **en redes propias o autorizadas**.
+   - **Límite físico sin root:** el Wi-Fi del teléfono no puede entrar en *modo monitor* ni capturar tráfico ajeno. Para análisis Wi-Fi se usa un **ESP32 en modo promiscuo** como sensor externo (por MQTT o USB) y el Hub como pantalla de análisis.
+   - **Límite de mediación (v1):** Chaquopy no puede interceptar los sockets que abre Python (`requests`, `socket`), así que el tráfico de red de los scripts **no** pasa por el `SyscallDispatcher`; el permiso `network` es declarativo (se muestra al instalar y se audita), no una barrera técnica. MQTT y hardware sí son exclusivos del Hub (§6.3).
+
+### Riesgo y orden de los sub-sistemas
+`ui_automation` puede leer contraseñas y mensajes de otras apps, y `local_ai` puede ocupar 2–3 GB de RAM y calentar el teléfono. Por el límite del intérprete compartido (§6), **estos permisos no se conceden a scripts que corran en el intérprete compartido**: requieren el proceso por script de la v2 o quedan restringidos a Mini-Apps (cuyo `pid` sí es confiable). Orden sugerido: widgets + triggers → browser headless → IA local → automatización de UI.
+
+---
+
+## 8. Ejecución Híbrida Opcional Celular ↔ PC (`ExecutionTarget`)
+
+El Hub es **local-first**: todo funciona offline en el teléfono (repartos, mapa de clientes, sensores en LAN). La PC es un **acelerador opcional** que el usuario habilita para tareas pesadas (scraping masivo, IA grande, auditoría de red), sin gastar batería del teléfono.
+
+### 8.1. Campo `target` por script
+Cada script declara en `manifest.json` (y el usuario puede sobrescribir en `Config`):
+- `"local"` *(default)*: corre siempre en el teléfono.
+- `"remote_pc"`: corre en la PC; si la PC no está disponible, el job falla con error claro (no cae a local).
+- `"auto"`: corre en la PC si su heartbeat responde en < 500 ms; si no, cae a local en el teléfono.
+
+Un interruptor global en `Perfil` (`Delegar a la PC`) apaga toda la delegación; con él apagado, todo es `local`.
+
+### 8.2. Componentes
+- **Hub (teléfono):** el `SyscallDispatcher` agrega un `ExecutionRouter` que decide dónde corre cada job según `target`, el interruptor global y la disponibilidad de la PC.
+- **Hub Worker de PC (`hub-pc-worker`):** proceso Python en la PC con el mismo runtime `hub` (misma API), que se anuncia por heartbeat y ejecuta jobs.
+- **Transporte:** el mismo cliente MQTT del Hub (`hub/<device_id>/jobs/req|res|log`) o WebSocket en LAN; para fuera de casa, la PC y el teléfono pueden estar en la misma red privada (ej. Tailscale).
+- **Syscalls remotas:** un script corriendo en la PC sigue llamando `hub.kv`, `hub.mqtt`, etc.; esas llamadas viajan de vuelta al teléfono y pasan por el `SyscallDispatcher` con el `pid` del job. El estado (KV) vive en el teléfono.
+
+### 8.3. Seguridad de la delegación (obligatorio)
+- **Nunca se envía código por la red.** Un job contiene `module_id`, `version`, `sha256`, `pid` y `args`; la PC sólo ejecuta módulos que ya tiene instalados desde el catálogo propio y cuyo SHA-256 coincide.
+- **Emparejamiento explícito:** la PC se vincula una vez con el teléfono (código/QR) y ambos guardan un token; todo mensaje va autenticado (TLS + token) y la PC rechaza jobs de dispositivos no emparejados.
+- **Permisos iguales en ambos lados:** la PC aplica los mismos permisos del `manifest.json` y los umbrales de recursos; `ui_automation` y `widget.*` son exclusivos del teléfono y nunca se delegan.
+- **Logs y estado** del job remoto se ven en la Consola y Telemetría del script como si corriera local, con una etiqueta `PC`.
