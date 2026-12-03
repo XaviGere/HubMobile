@@ -59,11 +59,11 @@ class MiniAppActivity : Activity(), ServiceConnection {
             finish()
             return
         }
-        enterFullscreen()
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.rgb(0x0F, 0x11, 0x15))
         rootLayout = root
         setContentView(root)
+        enterFullscreen()
         bound = bindService(Intent(this, HubCoreService::class.java), this, Context.BIND_AUTO_CREATE)
         if (!bound) {
             Log.e(TAG, "Mini-App rechazada: no se pudo enlazar HubCoreService")
