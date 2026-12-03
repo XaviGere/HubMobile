@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/mock_hub.dart';
@@ -41,20 +43,39 @@ class _AppTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       borderRadius: BorderRadius.circular(16),
-      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => MiniAppHost(app),
-      )),
+      onTap: () {
+        if (hub.usesNativeBackend) {
+          unawaited(
+            hub.openMiniApp(app).then((opened) {
+              if (!opened && context.mounted) {
+                _demo(context, 'No se pudo abrir ${app.name}');
+              }
+            }),
+          );
+          return;
+        }
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => MiniAppHost(app),
+          ),
+        );
+      },
       onLongPress: () => showAppDetails(context, app),
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        ModuleIcon(app.icon, app.color),
-        const SizedBox(height: 8),
-        Text(app.name,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          ModuleIcon(app.icon, app.color),
+          const SizedBox(height: 8),
+          Text(
+            app.name,
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13)),
-      ]),
+            style: const TextStyle(fontSize: 13),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -75,55 +96,108 @@ void showAppDetails(BuildContext context, MiniApp app) {
           controller: scroll,
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
           children: [
-            Row(children: [
-              ModuleIcon(app.icon, app.color, size: 52),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(app.name,
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                  Text('v${app.version}',
-                      style: const TextStyle(fontFamily: kMono, color: HubColors.idle)),
-                ]),
-              ),
-              StatusBadge(app.active ? 'ACTIVA' : 'INSTALLED',
-                  app.active ? HubColors.ok : HubColors.idle),
-            ]),
+            Row(
+              children: [
+                ModuleIcon(app.icon, app.color, size: 52),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        app.name,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        'v${app.version}',
+                        style: const TextStyle(
+                          fontFamily: kMono,
+                          color: HubColors.idle,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                StatusBadge(
+                  app.active ? 'ACTIVA' : 'INSTALLED',
+                  app.active ? HubColors.ok : HubColors.idle,
+                ),
+              ],
+            ),
             const SizedBox(height: 12),
             Text(app.description),
             const SectionTitle('Integridad'),
-            Row(children: [
-              const StatusBadge('SHA256: VERIFICADO', HubColors.ok, icon: Icons.verified),
-            ]),
+            Row(
+              children: [
+                const StatusBadge(
+                  'SHA256: VERIFICADO',
+                  HubColors.ok,
+                  icon: Icons.verified,
+                ),
+              ],
+            ),
             const SizedBox(height: 6),
-            SelectableText(app.sha256,
-                style: const TextStyle(fontFamily: kMono, fontSize: 11, color: HubColors.idle)),
+            SelectableText(
+              app.sha256,
+              style: const TextStyle(
+                fontFamily: kMono,
+                fontSize: 11,
+                color: HubColors.idle,
+              ),
+            ),
             const SectionTitle('Consumo'),
-            KvRow('RAM', app.active ? '${app.ramWhenActive.round()} MB (WebView activo)' : '— (inactiva)', mono: true),
-            KvRow('Almacenamiento', '${app.storageMb.toStringAsFixed(1)} MB (SQLite + archivos)', mono: true),
+            KvRow(
+              'RAM',
+              app.active
+                  ? '${app.ramWhenActive.round()} MB (WebView activo)'
+                  : '— (inactiva)',
+              mono: true,
+            ),
+            KvRow(
+              'Almacenamiento',
+              '${app.storageMb.toStringAsFixed(1)} MB (SQLite + archivos)',
+              mono: true,
+            ),
             const SectionTitle('Umbrales de esta Mini-App'),
             ThresholdsEditor(app.thresholds, showRam: false),
             const SectionTitle('Permisos concedidos'),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final p in app.permissions) Chip(label: Text(_permLabel(p))),
-            ]),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final p in app.permissions)
+                  Chip(label: Text(_permLabel(p))),
+              ],
+            ),
             const SectionTitle('Acciones'),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              OutlinedButton.icon(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
                   onPressed: () => _demo(context, 'Caché limpiada'),
                   icon: const Icon(Icons.cleaning_services_outlined),
-                  label: const Text('Limpiar caché')),
-              OutlinedButton.icon(
-                  onPressed: () => _demo(context, 'Datos restablecidos'),
+                  label: const Text('Limpiar caché'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _clearAppData(context, app),
                   icon: const Icon(Icons.restart_alt),
-                  label: const Text('Restablecer datos')),
-              FilledButton.icon(
+                  label: const Text('Borrar datos'),
+                ),
+                FilledButton.icon(
                   style: FilledButton.styleFrom(
-                      backgroundColor: HubColors.err, foregroundColor: Colors.white),
-                  onPressed: () => _demo(context, 'Desinstalar (demo)'),
+                    backgroundColor: HubColors.err,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => _uninstallApp(context, app),
                   icon: const Icon(Icons.delete_outline),
-                  label: const Text('Desinstalar')),
-            ]),
+                  label: const Text('Desinstalar'),
+                ),
+              ],
+            ),
           ],
         ),
       ),
@@ -131,14 +205,57 @@ void showAppDetails(BuildContext context, MiniApp app) {
   );
 }
 
+void _clearAppData(BuildContext context, MiniApp app) {
+  if (!hub.usesNativeBackend) {
+    _demo(context, 'Datos borrados (demo)');
+    return;
+  }
+  final messenger = ScaffoldMessenger.of(context);
+  unawaited(
+    hub.clearAppData(app).then((cleared) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            cleared
+                ? 'Datos de ${app.name} borrados'
+                : 'No se pudieron borrar los datos',
+          ),
+        ),
+      );
+    }),
+  );
+}
+
+void _uninstallApp(BuildContext context, MiniApp app) {
+  if (!hub.usesNativeBackend) {
+    _demo(context, 'Desinstalar (demo)');
+    return;
+  }
+  final messenger = ScaffoldMessenger.of(context);
+  unawaited(
+    hub.uninstallApp(app).then((removed) {
+      if (removed && context.mounted) Navigator.of(context).pop();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            removed
+                ? '${app.name} desinstalada'
+                : 'No se pudo desinstalar ${app.name}',
+          ),
+        ),
+      );
+    }),
+  );
+}
+
 String _permLabel(String p) => switch (p) {
-      'gps' => 'GPS',
-      'kv_storage' => 'Almacenamiento KV',
-      'mqtt' => 'MQTT',
-      'invoke_scripts' => 'Invocar Scripts',
-      'notifications' => 'Notificaciones',
-      _ => p,
-    };
+  'gps' => 'GPS',
+  'kv_storage' => 'Almacenamiento KV',
+  'mqtt' => 'MQTT',
+  'invoke_scripts' => 'Invocar Scripts',
+  'notifications' => 'Notificaciones',
+  _ => p,
+};
 
 void _demo(BuildContext context, String msg) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -181,23 +298,38 @@ class _MiniAppHostState extends State<MiniAppHost> {
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ModuleIcon(app.icon, app.color, size: 96),
-            const SizedBox(height: 20),
-            Text(app.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            const Text('Acá corre la Mini-App en su WebView aislado (demo de UI).',
-                textAlign: TextAlign.center),
-            const SizedBox(height: 24),
-            ListenableBuilder(
-              listenable: hub,
-              builder: (context, _) => Text(
-                'window.Hub · sys.telemetry → ${hub.tempC.toStringAsFixed(1)} °C · ${hub.battery}% · +${hub.powerPct.round()}%',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontFamily: kMono, fontSize: 12, color: HubColors.idle),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ModuleIcon(app.icon, app.color, size: 96),
+              const SizedBox(height: 20),
+              Text(
+                app.name,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-          ]),
+              const SizedBox(height: 8),
+              const Text(
+                'Acá corre la Mini-App en su WebView aislado (demo de UI).',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              ListenableBuilder(
+                listenable: hub,
+                builder: (context, _) => Text(
+                  'window.Hub · sys.telemetry → ${hub.tempC.toStringAsFixed(1)} °C · ${hub.battery}% · +${hub.powerPct.round()}%',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: kMono,
+                    fontSize: 12,
+                    color: HubColors.idle,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

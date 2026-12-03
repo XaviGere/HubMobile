@@ -112,4 +112,39 @@ void main() {
     expect(outdated.hasUpdate, isTrue);
     expect(outdated.shaVerified, isFalse);
   });
+
+  test('parsea la lista de Mini-Apps instaladas desde el registro', () {
+    final app = HubInstalledApp.fromMap({
+      'id': 'panel_prueba',
+      'name': 'Panel de Prueba',
+      'type': 'app',
+      'version': '0.1.0',
+      'description': 'Mini-App de prueba',
+      'sha256': 'd' * 64,
+      'installedAt': 1730000000000,
+      'sizeBytes': 5595.0,
+      'permissions': ['kv_storage', 'invoke_scripts', 'notifications'],
+    });
+
+    expect(app.id, 'panel_prueba');
+    expect(app.name, 'Panel de Prueba');
+    expect(app.type, 'app');
+    expect(app.version, '0.1.0');
+    expect(app.sha256, 'd' * 64);
+    expect(app.sizeBytes, 5595);
+    expect(app.permissions, ['kv_storage', 'invoke_scripts', 'notifications']);
+  });
+
+  test(
+    'usa valores seguros ante campos incompletos de Mini-Apps instaladas',
+    () {
+      final app = HubInstalledApp.fromMap({'id': 'panel_prueba'});
+
+      expect(app.id, 'panel_prueba');
+      expect(app.name, isEmpty);
+      expect(app.type, isEmpty);
+      expect(app.sizeBytes, 0);
+      expect(app.permissions, isEmpty);
+    },
+  );
 }

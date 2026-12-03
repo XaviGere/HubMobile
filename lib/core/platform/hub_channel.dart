@@ -121,6 +121,46 @@ class HubCatalogPackage {
   bool get hasUpdate => installed && installedVersion != version;
 }
 
+class HubInstalledApp {
+  const HubInstalledApp({
+    required this.id,
+    required this.name,
+    required this.type,
+    required this.version,
+    required this.description,
+    required this.sha256,
+    required this.installedAt,
+    required this.sizeBytes,
+    required this.permissions,
+  });
+
+  factory HubInstalledApp.fromMap(Map<dynamic, dynamic> map) {
+    return HubInstalledApp(
+      id: map['id'] as String? ?? '',
+      name: map['name'] as String? ?? '',
+      type: map['type'] as String? ?? '',
+      version: map['version'] as String? ?? '',
+      description: map['description'] as String? ?? '',
+      sha256: map['sha256'] as String? ?? '',
+      installedAt: (map['installedAt'] as num?)?.toInt() ?? 0,
+      sizeBytes: (map['sizeBytes'] as num?)?.toInt() ?? 0,
+      permissions: (map['permissions'] as List<dynamic>? ?? const [])
+          .whereType<String>()
+          .toList(growable: false),
+    );
+  }
+
+  final String id;
+  final String name;
+  final String type;
+  final String version;
+  final String description;
+  final String sha256;
+  final int installedAt;
+  final int sizeBytes;
+  final List<String> permissions;
+}
+
 class HubChannel {
   HubChannel._();
 
@@ -188,11 +228,27 @@ class HubChannel {
     return uninstalled ?? false;
   }
 
-  Future<bool> openMiniApp(String moduleId) async {
-    final opened = await _methodChannel.invokeMethod<bool>(
-      'openMiniApp',
+  Future<List<HubInstalledApp>> listInstalledApps() async {
+    final raw = await _methodChannel.invokeMethod<List<dynamic>>(
+      'listInstalledApps',
+    );
+    return (raw ?? const [])
+        .map((item) => HubInstalledApp.fromMap(item as Map<dynamic, dynamic>))
+        .toList(growable: false);
+  }
+
+  Future<bool> clearPackageData(String moduleId) async {
+    final cleared = await _methodChannel.invokeMethod<bool>(
+      'clearPackageData',
       {'moduleId': moduleId},
     );
+    return cleared ?? false;
+  }
+
+  Future<bool> openMiniApp(String moduleId) async {
+    final opened = await _methodChannel.invokeMethod<bool>('openMiniApp', {
+      'moduleId': moduleId,
+    });
     return opened ?? false;
   }
 }

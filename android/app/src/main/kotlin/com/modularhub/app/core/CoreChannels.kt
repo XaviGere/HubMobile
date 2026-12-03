@@ -86,6 +86,12 @@ class CoreChannels(
             "uninstallPackage" -> withService(call, result) { core ->
                 uninstallPackage(core, call, result)
             }
+            "listInstalledApps" -> withService(call, result) { core ->
+                listInstalledApps(core, result)
+            }
+            "clearPackageData" -> withService(call, result) { core ->
+                clearPackageData(core, call, result)
+            }
             "openMiniApp" -> openMiniApp(call, result)
             else -> result.notImplemented()
         }
@@ -199,6 +205,24 @@ class CoreChannels(
         }
         runCoreIo(result, "uninstall_failed") {
             core.uninstallPackage(moduleId)
+            true
+        }
+    }
+
+    private fun listInstalledApps(core: HubCoreService, result: MethodChannel.Result) {
+        runCoreIo(result, "installed_apps_failed") {
+            core.listInstalledMiniApps()
+        }
+    }
+
+    private fun clearPackageData(core: HubCoreService, call: MethodCall, result: MethodChannel.Result) {
+        val moduleId = call.argument<String>("moduleId")
+        if (moduleId.isNullOrBlank()) {
+            result.error("invalid_args", "moduleId es obligatorio", null)
+            return
+        }
+        runCoreIo(result, "clear_data_failed") {
+            core.clearPackageData(moduleId)
             true
         }
     }

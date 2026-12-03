@@ -29,6 +29,7 @@ import com.modularhub.app.modules.SQLiteKeyValueStore
 import com.modularhub.app.modules.SQLiteModuleRegistry
 import com.modularhub.app.worker.PythonWorkerService
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.Executors
 
 data class MiniAppSession(
@@ -257,6 +258,46 @@ class HubCoreService : Service() {
     }
 
     fun listCatalogPackages(): List<CatalogPackageState> = installer.listCatalog()
+
+    fun listInstalledMiniApps(): List<Map<String, Any?>> {
+        return moduleRegistry.list()
+            .filter { it.type == "app" }
+            .map { module ->
+                val manifest = JSONObject(module.manifestJson)
+                val rawPermissions = manifest.optJSONArray("permissions")
+                val permissions = mutableListOf<String>()
+                if (rawPermissions != null) {
+                    for (index in 0 until rawPermissions.length()) {
+                        (rawPermissions.opt(index) as? String)?.let { permissions.add(it) }
+                    }
+                }
+                mapOf(
+                    "id" to module.id,
+                    "name" to manifest.optString("name"),
+                    "type" to module.type,
+                    "version" to module.version,
+                    "description" to manifest.optString("description"),
+                    "sha256" to module.sha256,
+                    "installedAt" to module.installedAt,
+                    "sizeBytes" to moduleDirectorySize(module.id),
+                    "permissions" to permissions,
+                )
+            }
+    }
+
+    fun clearPackageData(moduleId: String) {
+        installer.clearData(moduleId)
+    }
+
+    private fun moduleDirectorySize(moduleId: String): Long {
+        val modulesRoot = File(applicationContext.filesDir, "modules").canonicalFile
+        val moduleDir = File(modulesRoot, moduleId).canonicalFile
+        val rootPrefix = modulesRoot.path + File.separator
+        if (!moduleDir.path.startsWith(rootPrefix) || !moduleDir.isDirectory) return 0L
+        return moduleDir.walkTopDown()
+            .filter { it.isFile }
+            .sumOf { it.length() }
+    }
 
     fun installPackage(moduleId: String): InstalledModule {
         val installed = installer.install(moduleId)

@@ -39,6 +39,7 @@ class MiniApp {
     required this.permissions,
     required this.storageMb,
     this.ramWhenActive = 60,
+    this.sha256Override,
   });
   final String id, name, version, description;
   final IconData icon;
@@ -46,9 +47,10 @@ class MiniApp {
   final List<String> permissions;
   final double storageMb;
   final double ramWhenActive;
+  final String? sha256Override;
   bool active = false;
   final thresholds = Thresholds();
-  String get sha256 => _fakeSha(id);
+  String get sha256 => sha256Override ?? _fakeSha(id);
 }
 
 class HubScript {
@@ -129,12 +131,14 @@ class HubState extends ChangeNotifier {
         },
       );
       unawaited(refreshStoreCatalog());
+      unawaited(refreshInstalledApps());
     }
   }
 
   final _rnd = Random(7);
   Timer? _timer;
   final bool _useNativeBackend = _usesNativeAndroidBackend();
+  bool get usesNativeBackend => _useNativeBackend;
   StreamSubscription<HubEvent>? _coreEventSub;
   Future<void>? _storeCatalogRefreshTail;
   int? _heartbeatPid;
@@ -174,49 +178,52 @@ class HubState extends ChangeNotifier {
         apps.where((a) => a.active).fold(0.0, (a, x) => a + x.ramWhenActive);
   }
 
-  final apps = <MiniApp>[
-    MiniApp(
-      id: 'panel_prueba',
-      name: 'Panel de prueba',
-      version: '0.1.0',
-      description: 'Mini-App de prueba: telemetría, notas en KV y lanzador del script Heartbeat.',
-      icon: Icons.dashboard_rounded,
-      color: const Color(0xFF6366F1),
-      permissions: ['kv_storage', 'invoke_scripts', 'notifications'],
-      storageMb: 0.4,
-    ),
-    MiniApp(
-      id: 'mapa_comercios',
-      name: 'Mapa Comercios',
-      version: '1.2.0',
-      description: 'Prospección territorial y estado de visitas comerciales.',
-      icon: Icons.map_rounded,
-      color: const Color(0xFF0EA5E9),
-      permissions: ['gps', 'kv_storage', 'mqtt', 'invoke_scripts'],
-      storageMb: 12.8,
-      ramWhenActive: 92,
-    ),
-    MiniApp(
-      id: 'notas',
-      name: 'Notas',
-      version: '0.3.2',
-      description: 'Notas rápidas guardadas en el KV local.',
-      icon: Icons.sticky_note_2_rounded,
-      color: const Color(0xFFF59E0B),
-      permissions: ['kv_storage'],
-      storageMb: 1.1,
-    ),
-    MiniApp(
-      id: 'control_esp32',
-      name: 'Control ESP32',
-      version: '0.2.0',
-      description: 'Panel de relés y sensores para placas ESP32.',
-      icon: Icons.developer_board_rounded,
-      color: const Color(0xFF22C55E),
-      permissions: ['mqtt', 'notifications'],
-      storageMb: 0.7,
-    ),
-  ];
+  final apps = _usesNativeAndroidBackend()
+      ? <MiniApp>[]
+      : <MiniApp>[
+          MiniApp(
+            id: 'panel_prueba',
+            name: 'Panel de prueba',
+            version: '0.1.0',
+            description: 'Mini-App de prueba: telemetría, notas en KV y lanzador del script Heartbeat.',
+            icon: Icons.dashboard_rounded,
+            color: const Color(0xFF6366F1),
+            permissions: ['kv_storage', 'invoke_scripts', 'notifications'],
+            storageMb: 0.4,
+          ),
+          MiniApp(
+            id: 'mapa_comercios',
+            name: 'Mapa Comercios',
+            version: '1.2.0',
+            description:
+                'Prospección territorial y estado de visitas comerciales.',
+            icon: Icons.map_rounded,
+            color: const Color(0xFF0EA5E9),
+            permissions: ['gps', 'kv_storage', 'mqtt', 'invoke_scripts'],
+            storageMb: 12.8,
+            ramWhenActive: 92,
+          ),
+          MiniApp(
+            id: 'notas',
+            name: 'Notas',
+            version: '0.3.2',
+            description: 'Notas rápidas guardadas en el KV local.',
+            icon: Icons.sticky_note_2_rounded,
+            color: const Color(0xFFF59E0B),
+            permissions: ['kv_storage'],
+            storageMb: 1.1,
+          ),
+          MiniApp(
+            id: 'control_esp32',
+            name: 'Control ESP32',
+            version: '0.2.0',
+            description: 'Panel de relés y sensores para placas ESP32.',
+            icon: Icons.developer_board_rounded,
+            color: const Color(0xFF22C55E),
+            permissions: ['mqtt', 'notifications'],
+            storageMb: 0.7,
+          ),
+        ];
 
   final scripts = <HubScript>[
     HubScript(
@@ -426,6 +433,109 @@ class HubState extends ChangeNotifier {
     }
   }
 
+  Future<void> refreshInstalledApps() async {
+    if (!_useNativeBackend) return;
+    try {
+      final installed = await HubChannel.instance.listInstalledApps();
+      final miniApps = installed
+          .map((item) {
+            return MiniApp(
+              id: item.id,
+              name: item.name,
+              version: item.version,
+              description: item.description,
+              icon: _iconForMiniApp(item.id),
+              color: _colorForMiniApp(item.id),
+              permissions: item.permissions,
+              storageMb: item.sizeBytes / (1024 * 1024),
+              sha256Override: item.sha256,
+            );
+          })
+          .toList(growable: false);
+      apps
+        ..clear()
+        ..addAll(miniApps);
+      notifyListeners();
+    } catch (error) {
+      debugPrint('No se pudo cargar la lista de Mini-Apps instaladas: $error');
+    }
+  }
+
+  IconData _iconForMiniApp(String id) {
+    switch (id) {
+      case 'panel_prueba':
+        return Icons.dashboard_rounded;
+      case 'mapa_comercios':
+        return Icons.map_rounded;
+      case 'control_esp32':
+        return Icons.developer_board_rounded;
+      case 'notas':
+        return Icons.sticky_note_2_rounded;
+      default:
+        return Icons.apps_rounded;
+    }
+  }
+
+  Color _colorForMiniApp(String id) {
+    switch (id) {
+      case 'panel_prueba':
+        return const Color(0xFF6366F1);
+      case 'mapa_comercios':
+        return const Color(0xFF0EA5E9);
+      case 'control_esp32':
+        return const Color(0xFF22C55E);
+      case 'notas':
+        return const Color(0xFFF59E0B);
+      default:
+        return const Color(0xFF818CF8);
+    }
+  }
+
+  Future<bool> openMiniApp(MiniApp app) async {
+    if (!_useNativeBackend) return true;
+    try {
+      final opened = await HubChannel.instance.openMiniApp(app.id);
+      if (!opened) {
+        debugPrint('El core no confirmó la apertura de ${app.id}');
+      }
+      return opened;
+    } catch (error) {
+      debugPrint('No se pudo abrir la Mini-App ${app.id}: $error');
+      return false;
+    }
+  }
+
+  Future<bool> clearAppData(MiniApp app) async {
+    if (!_useNativeBackend) return true;
+    try {
+      return await HubChannel.instance.clearPackageData(app.id);
+    } catch (error) {
+      debugPrint('No se pudieron borrar los datos de ${app.id}: $error');
+      return false;
+    }
+  }
+
+  Future<bool> uninstallApp(MiniApp app) async {
+    if (!_useNativeBackend) {
+      apps.removeWhere((item) => item.id == app.id);
+      notifyListeners();
+      return true;
+    }
+    try {
+      final removed = await HubChannel.instance.uninstallPackage(app.id);
+      if (removed) {
+        apps.removeWhere((item) => item.id == app.id);
+        notifyListeners();
+        await refreshStoreCatalog();
+        await refreshInstalledApps();
+      }
+      return removed;
+    } catch (error) {
+      debugPrint('No se pudo desinstalar ${app.id}: $error');
+      return false;
+    }
+  }
+
   Future<void> install(StorePackage p) async {
     if (p.busy) return;
     p.busy = true;
@@ -438,6 +548,7 @@ class HubState extends ChangeNotifier {
         }
         _setPackageBusy(p.id, false);
         await refreshStoreCatalog();
+        await refreshInstalledApps();
       } else {
         await Future<void>.delayed(const Duration(milliseconds: 1200));
         p.installed = p.available;
@@ -527,6 +638,7 @@ class HubState extends ChangeNotifier {
   void _onCoreEvent(HubEvent event) {
     if (event.type == 'catalog') {
       unawaited(refreshStoreCatalog());
+      unawaited(refreshInstalledApps());
       return;
     }
     _onHeartbeatEvent(event);
