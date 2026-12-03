@@ -183,6 +183,21 @@ class _BusFacade:
         return _call("bus.subscribe", {"topic": topic})
 
 
+class _KeyValueFacade:
+    def get(self, key, default=None):
+        value = _call("kv.get", {"key": key})
+        return default if value is None else value
+
+    def set(self, key, value):
+        return _call("kv.set", {"key": key, "value": value})
+
+    def delete(self, key):
+        return _call("kv.delete", {"key": key})
+
+    def list(self):
+        return _call("kv.list", {})
+
+
 def _hub_getattr(name):
     if name == "args":
         pid = _current_pid()
@@ -197,6 +212,7 @@ hub.log = _log
 hub.call = _call
 hub.telemetry = _telemetry
 hub.bus = _BusFacade()
+hub.kv = _KeyValueFacade()
 hub.__getattr__ = _hub_getattr
 sys.modules["hub"] = hub
 

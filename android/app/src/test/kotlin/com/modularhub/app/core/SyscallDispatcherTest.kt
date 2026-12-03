@@ -1,5 +1,6 @@
 package com.modularhub.app.core
 
+import com.modularhub.app.modules.InMemoryKeyValueStore
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +18,7 @@ class SyscallDispatcherTest {
     private fun newRuntime(): Triple<ProcessTable, InMemoryBus, SyscallDispatcher> {
         val bus = InMemoryBus()
         val table = ProcessTable(bus)
-        return Triple(table, bus, SyscallDispatcher(table, bus, telemetry))
+        return Triple(table, bus, SyscallDispatcher(table, bus, telemetry, InMemoryKeyValueStore()))
     }
 
     @Test
@@ -116,5 +117,88 @@ class SyscallDispatcherTest {
         val response = dispatcher.dispatch(999, "sys.telemetry", null)
 
         assertEquals(-32001, response.getJSONObject("error").getInt("code"))
+    }
+
+    @Test
+    fun `kv namespaces are isolated by module id from pid`() {
+        val (table, _, dispatcher) = newRuntime()
+        val pidA = table.register("module_a", ProcessKind.SCRIPT, setOf("kv_storage"))
+        val pidB = table.register("module_b", ProcessKind.SCRIPT, setOf("kv_storage"))
+
+        dispatcher.dispatch(
+            pidA,
+            "kv.set",
+            JSONObject().put("key", "count").put("value", 41),
+        )
+        val own = dispatcher.dispatch(pidA, "kv.get", JSONObject().put("key", "count"))
+        val other = dispatcher.dispatch(pidB, "kv.get", JSONObject().put("key", "count"))
+
+        assertEquals(41, own.getInt("result"))
+        assertTrue(other.isNull("result"))
+    }
+
+    @Test
+    fun `kv list returns only keys of the caller namespace`() {
+        val (table, _, dispatcher) = newRuntime()
+        val pidA = table.register("module_a", ProcessKind.SCRIPT, setOf("kv_storage"))
+        val pidB = table.register("module_b", ProcessKind.SCRIPT, setOf("kv_storage"))
+        dispatcher.dispatch(pidA, "kv.set", JSONObject().put("key", "alpha").put("value", 1))
+        dispatcher.dispatch(pidA, "kv.set", JSONObject().put("key", "beta").put("value", 2))
+        dispatcher.dispatch(pidB, "kv.set", JSONObject().put("key", "other").put("value", 3))
+
+        val keys = dispatcher.dispatch(pidA, "kv.list", null).getJSONArray("result")
+
+        assertEquals(2, keys.length())
+        assertEquals("alpha", keys.getString(0))
+        assertEquals("beta", keys.getString(1))
+    }
+
+    @Test
+    fun `kv delete reports whether the key existed`() {
+        val (table, _, dispatcher) = newRuntime()
+        val pid = table.register("heartbeat", ProcessKind.SCRIPT, setOf("kv_storage"))
+        dispatcher.dispatch(pid, "kv.set", JSONObject().put("key", "count").put("value", 1))
+
+        val deleted = dispatcher.dispatch(pid, "kv.delete", JSONObject().put("key", "count"))
+        val missing = dispatcher.dispatch(pid, "kv.delete", JSONObject().put("key", "count"))
+
+        assertTrue(deleted.getBoolean("result"))
+        assertFalse(missing.getBoolean("result"))
+    }
+
+    @Test
+    fun `kv rejects invalid keys and oversized values`() {
+        val (table, _, dispatcher) = newRuntime()
+        val pid = table.register("heartbeat", ProcessKind.SCRIPT, setOf("kv_storage"))
+
+        for (key in listOf("", "x".repeat(129))) {
+            val response = dispatcher.dispatch(
+                pid,
+                "kv.set",
+                JSONObject().put("key", key).put("value", 1),
+            )
+            assertEquals(-32602, response.getJSONObject("error").getInt("code"))
+        }
+
+        val oversized = dispatcher.dispatch(
+            pid,
+            "kv.set",
+            JSONObject().put("key", "big").put("value", "x".repeat(256 * 1024)),
+        )
+        assertEquals(-32602, oversized.getJSONObject("error").getInt("code"))
+    }
+
+    @Test
+    fun `kv rejects an explicit module id namespace parameter`() {
+        val (table, _, dispatcher) = newRuntime()
+        val pid = table.register("heartbeat", ProcessKind.SCRIPT, setOf("kv_storage"))
+
+        val response = dispatcher.dispatch(
+            pid,
+            "kv.get",
+            JSONObject().put("module_id", "other").put("key", "count"),
+        )
+
+        assertEquals(-32602, response.getJSONObject("error").getInt("code"))
     }
 }

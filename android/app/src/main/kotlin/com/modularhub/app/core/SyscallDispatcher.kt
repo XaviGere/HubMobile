@@ -1,5 +1,9 @@
 package com.modularhub.app.core
 
+import com.modularhub.app.modules.KeyValueCodec
+import com.modularhub.app.modules.KeyValueStore
+import com.modularhub.app.modules.KeyValueValidationException
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -7,6 +11,7 @@ class SyscallDispatcher(
     private val processTable: ProcessTable,
     private val bus: InMemoryBus,
     private val telemetryProvider: TelemetryProvider,
+    private val keyValueStore: KeyValueStore,
 ) {
     fun dispatch(
         pid: Int,
@@ -32,6 +37,10 @@ class SyscallDispatcher(
             "sys.telemetry" -> result(id, telemetryResult())
             "bus.publish" -> dispatchBusPublish(pid, params, id)
             "bus.subscribe" -> dispatchBusSubscribe(pid, params, id)
+            "kv.get" -> dispatchKvGet(process.moduleId, params, id)
+            "kv.set" -> dispatchKvSet(process.moduleId, params, id)
+            "kv.delete" -> dispatchKvDelete(process.moduleId, params, id)
+            "kv.list" -> dispatchKvList(process.moduleId, params, id)
             else -> error(id, CODE_METHOD_NOT_FOUND, "method not implemented")
         }
     }
@@ -73,6 +82,58 @@ class SyscallDispatcher(
         val topic = validTopic(params) ?: return invalidParams(id, "topic must be a non-empty string")
         bus.subscribe(pid, topic)
         return result(id, JSONObject().put("subscribed", true))
+    }
+
+    private fun dispatchKvGet(moduleId: String, params: JSONObject?, id: Any): JSONObject {
+        if (hasModuleIdParam(params)) return invalidParams(id, "module_id cannot be selected by params")
+        val key = validKvKey(params) ?: return invalidParams(id, "key must be a string of 1..128 characters")
+        return try {
+            result(id, keyValueStore.get(moduleId, key) ?: JSONObject.NULL)
+        } catch (e: KeyValueValidationException) {
+            invalidParams(id, e.message ?: "invalid kv key")
+        }
+    }
+
+    private fun dispatchKvSet(moduleId: String, params: JSONObject?, id: Any): JSONObject {
+        if (hasModuleIdParam(params)) return invalidParams(id, "module_id cannot be selected by params")
+        val key = validKvKey(params) ?: return invalidParams(id, "key must be a string of 1..128 characters")
+        if (params?.has("value") != true) {
+            return invalidParams(id, "value is required")
+        }
+        return try {
+            keyValueStore.set(moduleId, key, jsonValue(params, "value"))
+            result(id, true)
+        } catch (e: KeyValueValidationException) {
+            invalidParams(id, e.message ?: "invalid kv value")
+        }
+    }
+
+    private fun dispatchKvDelete(moduleId: String, params: JSONObject?, id: Any): JSONObject {
+        if (hasModuleIdParam(params)) return invalidParams(id, "module_id cannot be selected by params")
+        val key = validKvKey(params) ?: return invalidParams(id, "key must be a string of 1..128 characters")
+        return try {
+            result(id, keyValueStore.delete(moduleId, key))
+        } catch (e: KeyValueValidationException) {
+            invalidParams(id, e.message ?: "invalid kv key")
+        }
+    }
+
+    private fun dispatchKvList(moduleId: String, params: JSONObject?, id: Any): JSONObject {
+        if (hasModuleIdParam(params)) return invalidParams(id, "module_id cannot be selected by params")
+        val keys = JSONArray()
+        for (key in keyValueStore.listKeys(moduleId)) {
+            keys.put(key)
+        }
+        return result(id, keys)
+    }
+
+    private fun hasModuleIdParam(params: JSONObject?): Boolean {
+        return params?.has("module_id") == true
+    }
+
+    private fun validKvKey(params: JSONObject?): String? {
+        val key = params?.opt("key") as? String ?: return null
+        return key.takeIf { it.length in 1..KeyValueCodec.MAX_KEY_LENGTH }
     }
 
     private fun telemetryResult(): JSONObject {
@@ -129,6 +190,7 @@ class SyscallDispatcher(
             "kv.get" to "kv_storage",
             "kv.set" to "kv_storage",
             "kv.delete" to "kv_storage",
+            "kv.list" to "kv_storage",
             "mqtt.publish" to "mqtt",
             "mqtt.subscribe" to "mqtt",
             "worker.runScript" to "invoke_scripts",
@@ -136,7 +198,15 @@ class SyscallDispatcher(
             "sys.notify" to "notifications",
         )
         private val permissionlessMethods = setOf("sys.telemetry", "bus.publish", "bus.subscribe")
-        private val implementedMethods = setOf("sys.telemetry", "bus.publish", "bus.subscribe")
+        private val implementedMethods = setOf(
+            "sys.telemetry",
+            "bus.publish",
+            "bus.subscribe",
+            "kv.get",
+            "kv.set",
+            "kv.delete",
+            "kv.list",
+        )
         private val allMethods = methodPermissions.keys + permissionlessMethods
     }
 }

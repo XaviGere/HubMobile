@@ -4,7 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 
 class SQLiteModuleRegistry(context: Context) : ModuleRegistry {
-    private val database = HubDatabase(context)
+    private val database = HubDatabase.get(context)
 
     @Synchronized
     override fun upsert(module: InstalledModule) {

@@ -82,7 +82,7 @@ Tanto `window.Hub` (inyectado en WebViews) como el módulo `hub` (inyectado en C
 
 | Método | Permiso Requerido | Descripción |
 |---|---|---|
-| `kv.get` / `kv.set` / `kv.delete` | `kv_storage` | Persistencia clave-valor en SQLite aislada por `module_id`. |
+| `kv.get` / `kv.set` / `kv.delete` / `kv.list` | `kv_storage` | Persistencia clave-valor en SQLite aislada por `module_id`. `kv.get` devuelve el valor o `null`; `kv.set` devuelve `true`; `kv.delete` devuelve si la clave existía; `kv.list` devuelve la lista ordenada de claves. |
 | `mqtt.publish` / `mqtt.subscribe` | `mqtt` | Publica o escucha tópicos en el broker MQTT configurado en Perfil. |
 | `worker.runScript` | `invoke_scripts` | Ejecuta un script instalado pasando args JSON y retorna su salida. |
 | `sys.location` | `gps` | Retorna `{lat, lng, accuracy}` desde `FusedLocationProviderClient`. |
@@ -90,6 +90,8 @@ Tanto `window.Hub` (inyectado en WebViews) como el módulo `hub` (inyectado en C
 | `sys.telemetry` | (ninguno) | Retorna temperatura actual, batería % y consumo proporcional. |
 | `bus.publish` | *(ninguno)* | Publica un evento JSON en un tópico interno en memoria (`topic`, `payload`) hacia otros módulos activos. |
 | `bus.subscribe` | *(ninguno)* | Suscribe el `pid` actual a un tópico interno en memoria para recibir eventos en tiempo real. |
+
+El `module_id` del KV siempre se deriva del `pid` autenticado por el puente. Si `params` contiene `module_id`, la llamada se rechaza con `-32602`; otros campos desconocidos se ignoran. Las claves KV tienen entre 1 y 128 caracteres y cada valor serializado como JSON está limitado a 256 KB.
 
 `bus` se acepta como permiso declarativo en `manifest.json` para compatibilidad futura, pero en la v1 los métodos `bus.publish` y `bus.subscribe` no lo exigen.
 

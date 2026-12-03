@@ -25,6 +25,7 @@ import com.modularhub.app.modules.CatalogPackageState
 import com.modularhub.app.modules.InstalledModule
 import com.modularhub.app.modules.ModuleInstaller
 import com.modularhub.app.modules.ModuleProcessController
+import com.modularhub.app.modules.SQLiteKeyValueStore
 import com.modularhub.app.modules.SQLiteModuleRegistry
 import com.modularhub.app.worker.PythonWorkerService
 import java.util.concurrent.Executors
@@ -32,8 +33,9 @@ import java.util.concurrent.Executors
 class HubCoreService : Service() {
     private val bus = InMemoryBus()
     private val processTable = ProcessTable(bus)
+    private val keyValueStore by lazy { SQLiteKeyValueStore(applicationContext) }
     private val dispatcher by lazy {
-        SyscallDispatcher(processTable, bus, AndroidTelemetryProvider(applicationContext))
+        SyscallDispatcher(processTable, bus, AndroidTelemetryProvider(applicationContext), keyValueStore)
     }
     private val moduleRegistry by lazy { SQLiteModuleRegistry(applicationContext) }
     private val installer by lazy {
@@ -46,6 +48,7 @@ class HubCoreService : Service() {
                     stopActiveModuleProcesses(moduleId)
                 }
             },
+            dataCleaner = keyValueStore,
         )
     }
     private val coreExecutor = Executors.newSingleThreadExecutor { runnable ->
