@@ -20,7 +20,14 @@ import android.util.Log
 import com.modularhub.app.R
 import com.modularhub.app.ipc.ICoreCallback
 import com.modularhub.app.ipc.IPythonWorker
+import com.modularhub.app.modules.AssetCatalogSource
+import com.modularhub.app.modules.CatalogPackageState
+import com.modularhub.app.modules.InstalledModule
+import com.modularhub.app.modules.ModuleInstaller
+import com.modularhub.app.modules.ModuleProcessController
+import com.modularhub.app.modules.SQLiteModuleRegistry
 import com.modularhub.app.worker.PythonWorkerService
+import java.util.concurrent.Executors
 
 class HubCoreService : Service() {
     private val bus = InMemoryBus()
@@ -28,7 +35,22 @@ class HubCoreService : Service() {
     private val dispatcher by lazy {
         SyscallDispatcher(processTable, bus, AndroidTelemetryProvider(applicationContext))
     }
-    private val installer by lazy { BundledModuleInstaller(applicationContext) }
+    private val moduleRegistry by lazy { SQLiteModuleRegistry(applicationContext) }
+    private val installer by lazy {
+        ModuleInstaller(
+            filesDir = applicationContext.filesDir,
+            catalogSource = AssetCatalogSource(applicationContext),
+            registry = moduleRegistry,
+            processController = object : ModuleProcessController {
+                override fun stopModuleProcesses(moduleId: String) {
+                    stopActiveModuleProcesses(moduleId)
+                }
+            },
+        )
+    }
+    private val coreExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "hub-core-io")
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingLock = Any()
     private val pendingScripts = mutableListOf<PendingScript>()
@@ -99,6 +121,7 @@ class HubCoreService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        coreExecutor.execute { installPreinstallsIfNeeded() }
         bindWorker()
     }
 
@@ -111,6 +134,7 @@ class HubCoreService : Service() {
 
     override fun onDestroy() {
         shuttingDown = true
+        coreExecutor.shutdownNow()
         synchronized(workerLock) {
             worker = null
             workerBinder = null
@@ -165,6 +189,34 @@ class HubCoreService : Service() {
     }
 
     fun listProcesses(): List<ProcessEntry> = processTable.list()
+
+    fun listCatalogPackages(): List<CatalogPackageState> = installer.listCatalog()
+
+    fun installPackage(moduleId: String): InstalledModule = installer.install(moduleId)
+
+    fun uninstallPackage(moduleId: String) {
+        installer.uninstall(moduleId)
+    }
+
+    private fun installPreinstallsIfNeeded() {
+        try {
+            val installed = installer.installPreinstallsIfEmpty()
+            if (installed.isNotEmpty()) {
+                Log.i(TAG, "Módulos preinstalados: ${installed.joinToString(",") { it.id }}")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "No se pudieron instalar los módulos preinstalados", e)
+        }
+    }
+
+    private fun stopActiveModuleProcesses(moduleId: String) {
+        val active = processTable.list().filter {
+            it.moduleId == moduleId && it.state == ProcessState.RUNNING
+        }
+        for (process in active) {
+            stopScript(process.pid)
+        }
+    }
 
     private fun startOrQueue(pending: PendingScript) {
         val remote = synchronized(workerLock) { worker }

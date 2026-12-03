@@ -91,6 +91,8 @@ Tanto `window.Hub` (inyectado en WebViews) como el módulo `hub` (inyectado en C
 | `bus.publish` | *(ninguno)* | Publica un evento JSON en un tópico interno en memoria (`topic`, `payload`) hacia otros módulos activos. |
 | `bus.subscribe` | *(ninguno)* | Suscribe el `pid` actual a un tópico interno en memoria para recibir eventos en tiempo real. |
 
+`bus` se acepta como permiso declarativo en `manifest.json` para compatibilidad futura, pero en la v1 los métodos `bus.publish` y `bus.subscribe` no lo exigen.
+
 ---
 
 ## 3. Contrato del Servidor MCP Embebido
