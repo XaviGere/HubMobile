@@ -47,6 +47,9 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get
 
+      - name: Verify bundled module catalog
+        run: python tools/build_catalog.py --check
+
       - name: Build release APK
         shell: bash
         env:

@@ -1,0 +1,16 @@
+{
+  "packages": [
+    {
+      "description": "Script de prueba: cuenta latidos, persiste el contador en KV y emite telemetría por el puente Hub.",
+      "file": "packages/heartbeat-0.2.0.zip",
+      "id": "heartbeat",
+      "name": "Heartbeat",
+      "preinstall": true,
+      "sha256": "451a0a793f27cb97724a854915c83fa6d82621f68129157dc499a5cab3927b52",
+      "size_bytes": 1043,
+      "type": "script",
+      "version": "0.2.0"
+    }
+  ],
+  "schema_version": 1
+}

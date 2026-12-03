@@ -52,6 +52,11 @@ modulo.zip
 }
 ```
 
+Campos opcionales de publicación local:
+- `preinstall`: booleano. Cuando es `true`, el Hub instala automáticamente ese paquete en el primer arranque usando el mismo camino verificado SHA-256 que una instalación manual.
+
+El catálogo local empaquetado (`assets/catalog/catalog.json`) es un objeto JSON con `schema_version` y `packages`. Cada entrada de `packages` contiene `id`, `name`, `type`, `version`, `description`, `size_bytes`, `sha256` (hash del `.zip` completo), `file` (ruta relativa del `.zip`) y `preinstall`.
+
 ---
 
 ## 2. Protocolo Puente Interno (HubBridge JSON-RPC 2.0)
