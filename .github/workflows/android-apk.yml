@@ -77,6 +77,23 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Upload build log tail to public ci-logs release
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          log="$RUNNER_TEMP/flutter-build-tail.txt"
+          if [ -f build/ci-logs/flutter-build.log ]; then
+            tail -n 400 build/ci-logs/flutter-build.log > "$log"
+          else
+            echo "No build log was captured." > "$log"
+          fi
+          if ! gh release view ci-logs >/dev/null 2>&1; then
+            gh release create ci-logs --prerelease --title "ci-logs" --notes "Tail of the last failed CI build log"
+          fi
+          gh release upload ci-logs "$log" --clobber
+
       - name: Publish APK to latest-dev release
         shell: bash
         env:
