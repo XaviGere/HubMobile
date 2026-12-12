@@ -2,7 +2,7 @@
   "id": "heartbeat",
   "name": "Heartbeat",
   "type": "script",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Script de prueba: cuenta latidos, persiste el contador en KV y emite telemetría por el puente Hub.",
   "entrypoint": "src/main.py",
   "permissions": ["kv_storage"],

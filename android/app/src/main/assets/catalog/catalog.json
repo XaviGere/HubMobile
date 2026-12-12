@@ -2,36 +2,36 @@
   "packages": [
     {
       "description": "Script de prueba: cuenta latidos, persiste el contador en KV y emite telemetría por el puente Hub.",
-      "file": "packages/heartbeat-0.2.0.zip",
+      "file": "packages/heartbeat-0.2.1.zip",
       "id": "heartbeat",
       "name": "Heartbeat",
       "preinstall": true,
-      "sha256": "451a0a793f27cb97724a854915c83fa6d82621f68129157dc499a5cab3927b52",
-      "size_bytes": 1043,
+      "sha256": "5b7e1c37d4662e2eba01d3645aa26e4523e3ed3ec750280dccb99908d02eb326",
+      "size_bytes": 1044,
       "type": "script",
-      "version": "0.2.0"
+      "version": "0.2.1"
     },
     {
       "description": "Prospección territorial con mapa OpenStreetMap, seguimiento de comercios y estados comerciales.",
-      "file": "packages/mapa_comercios-0.1.2.zip",
+      "file": "packages/mapa_comercios-0.1.3.zip",
       "id": "mapa_comercios",
       "name": "Mapa Comercios",
       "preinstall": true,
-      "sha256": "f0e9617b0ac4fbcfbbacd7093ce5e21a6816e3b4044b38fde84bedbf42f3e509",
-      "size_bytes": 67019,
+      "sha256": "d3455dacf584c9a92f09bdb294f9fef75607ea14548d3872b49ce3a0d2f732ed",
+      "size_bytes": 67007,
       "type": "app",
-      "version": "0.1.2"
+      "version": "0.1.3"
     },
     {
       "description": "Mini-App de prueba: telemetría, notas KV persistentes, bus interno, notificaciones y ejecución de Heartbeat.",
-      "file": "packages/panel_prueba-0.1.0.zip",
+      "file": "packages/panel_prueba-0.1.1.zip",
       "id": "panel_prueba",
       "name": "Panel de Prueba",
       "preinstall": true,
-      "sha256": "749c4928fa7eacb0f67190b839d18d397264f2333ec45ce81f07d7f47790952a",
-      "size_bytes": 5595,
+      "sha256": "1fc63c47808c1f6f15c9bbc0057a823983da644a0f55a111753ea4fca7c9b9aa",
+      "size_bytes": 5596,
       "type": "app",
-      "version": "0.1.0"
+      "version": "0.1.1"
     }
   ],
   "schema_version": 1

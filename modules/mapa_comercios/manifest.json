@@ -2,7 +2,7 @@
   "id": "mapa_comercios",
   "name": "Mapa Comercios",
   "type": "app",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Prospección territorial con mapa OpenStreetMap, seguimiento de comercios y estados comerciales.",
   "entrypoint": "src/index.html",
   "permissions": ["kv_storage", "gps", "network"],
