@@ -183,6 +183,17 @@ class _BusFacade:
         return _call("bus.subscribe", {"topic": topic})
 
 
+class _SystemFacade:
+    def telemetry(self):
+        return _call("sys.telemetry", {})
+
+    def location(self):
+        return _call("sys.location", {})
+
+    def notify(self, title, body=""):
+        return _call("sys.notify", {"title": title, "body": body})
+
+
 class _KeyValueFacade:
     def get(self, key, default=None):
         value = _call("kv.get", {"key": key})
@@ -211,6 +222,7 @@ hub.is_cancelled = _is_cancelled
 hub.log = _log
 hub.call = _call
 hub.telemetry = _telemetry
+hub.sys = _SystemFacade()
 hub.bus = _BusFacade()
 hub.kv = _KeyValueFacade()
 hub.__getattr__ = _hub_getattr

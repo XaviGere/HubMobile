@@ -1,5 +1,6 @@
 package com.modularhub.app.core
 
+import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.ActivityNotFoundException
@@ -7,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
@@ -32,11 +34,14 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.modularhub.app.modules.NetworkHostMatcher
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class MiniAppActivity : Activity(), ServiceConnection {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -50,6 +55,8 @@ class MiniAppActivity : Activity(), ServiceConnection {
     private var sessionPid: Int? = null
     private var moduleId: String? = null
     private var backgroundEnabled = false
+    private val locationPermissionLock = Any()
+    private var locationPermissionLatch: CountDownLatch? = null
 
     @Volatile
     private var jsReplyProxy: JavaScriptReplyProxy? = null
@@ -89,6 +96,14 @@ class MiniAppActivity : Activity(), ServiceConnection {
                     if (!isFinishing && !isDestroyed) {
                         sessionPid = session.pid
                         backgroundEnabled = session.background
+                        service.registerLocationPermissionGateway(
+                            session.pid,
+                            object : LocationPermissionGateway {
+                                override fun requestLocationPermission(): Boolean {
+                                    return requestLocationPermissionBlocking()
+                                }
+                            },
+                        )
                         updateTaskDescription(session)
                         configureWebView(session)
                     } else {
@@ -117,7 +132,69 @@ class MiniAppActivity : Activity(), ServiceConnection {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_LOCATION_PERMISSION) {
+            synchronized(locationPermissionLock) {
+                locationPermissionLatch?.countDown()
+                locationPermissionLatch = null
+            }
+        }
+    }
+
+    private fun hasAndroidLocationPermission(): Boolean {
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+        return fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestLocationPermissionBlocking(): Boolean {
+        if (hasAndroidLocationPermission()) return true
+        val id = moduleId.orEmpty()
+        val preferences = getSharedPreferences(RUNTIME_PERMISSION_PREFS, MODE_PRIVATE)
+        val askedKey = "location_requested_$id"
+        val latch: CountDownLatch
+        synchronized(locationPermissionLock) {
+            if (hasAndroidLocationPermission()) return true
+            if (preferences.getBoolean(askedKey, false)) return false
+            preferences.edit().putBoolean(askedKey, true).apply()
+            latch = CountDownLatch(1)
+            locationPermissionLatch = latch
+        }
+        mainHandler.post {
+            try {
+                requestPermissions(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    ),
+                    REQUEST_LOCATION_PERMISSION,
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo solicitar el permiso de ubicación", e)
+                completeLocationPermissionRequest()
+            }
+        }
+        val completed = latch.await(LOCATION_PERMISSION_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        if (!completed) {
+            completeLocationPermissionRequest()
+        }
+        return hasAndroidLocationPermission()
+    }
+
+    private fun completeLocationPermissionRequest() {
+        synchronized(locationPermissionLock) {
+            locationPermissionLatch?.countDown()
+            locationPermissionLatch = null
+        }
+    }
+
     override fun onDestroy() {
+        completeLocationPermissionRequest()
         val pid = sessionPid
         if (pid != null) {
             core?.unregisterBusListener(pid)
@@ -203,7 +280,13 @@ class MiniAppActivity : Activity(), ServiceConnection {
             setGeolocationEnabled(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
-        view.webViewClient = MiniAppWebViewClient(origin, host, networkAllowed, assetLoader) { uri ->
+        view.webViewClient = MiniAppWebViewClient(
+            origin = origin,
+            host = host,
+            networkAllowed = networkAllowed,
+            networkHosts = session.networkHosts,
+            assetLoader = assetLoader,
+        ) { uri ->
             openExternal(uri)
         }
         view.webChromeClient = object : WebChromeClient() {
@@ -293,6 +376,7 @@ class MiniAppActivity : Activity(), ServiceConnection {
         private val origin: String,
         private val host: String,
         private val networkAllowed: Boolean,
+        private val networkHosts: List<String>,
         private val assetLoader: WebViewAssetLoader,
         private val externalOpener: (Uri) -> Unit,
     ) : WebViewClient() {
@@ -304,11 +388,17 @@ class MiniAppActivity : Activity(), ServiceConnection {
             if (isOwnOrigin(uri)) {
                 return assetLoader.shouldInterceptRequest(uri) ?: errorResponse(404, "Not Found")
             }
-            if (!networkAllowed && (uri.scheme == "http" || uri.scheme == "https")) {
-                Log.w(TAG, "Subrecurso bloqueado fuera del origen: ${uri.scheme}://${uri.host.orEmpty()}")
-                return errorResponse(403, "Blocked by module origin policy")
+            if (uri.scheme == "http" || uri.scheme == "https") {
+                if (!networkAllowed) {
+                    logBlockedHost(uri)
+                    return errorResponse(403, "Blocked by module origin policy")
+                }
+                if (NetworkHostMatcher.isRequestAllowed(networkHosts, uri.scheme, uri.host)) {
+                    return null
+                }
+                logBlockedHost(uri)
+                return errorResponse(403, "Blocked by module network allowlist")
             }
-            if (uri.scheme == "http" || uri.scheme == "https") return null
             Log.w(TAG, "Subrecurso bloqueado por esquema no permitido: ${uri.scheme.orEmpty()}")
             return errorResponse(403, "Blocked scheme")
         }
@@ -333,6 +423,10 @@ class MiniAppActivity : Activity(), ServiceConnection {
                 uri.host.equals(host, ignoreCase = true) &&
                 (port == -1 || port == 443) &&
                 origin.startsWith("https://")
+        }
+
+        private fun logBlockedHost(uri: Uri) {
+            Log.w(TAG, "Subrecurso bloqueado por política de red: ${uri.host?.lowercase() ?: "sin-host"}")
         }
 
         private fun errorResponse(statusCode: Int, reason: String): WebResourceResponse {
@@ -405,6 +499,9 @@ class MiniAppActivity : Activity(), ServiceConnection {
         private const val TAG = "MiniAppActivity"
         private const val JS_TAG = "MiniAppJS"
         private const val EXTRA_MODULE_ID = "com.modularhub.app.extra.MODULE_ID"
+        private const val REQUEST_LOCATION_PERMISSION = 4101
+        private const val LOCATION_PERMISSION_TIMEOUT_MS = 20_000L
+        private const val RUNTIME_PERMISSION_PREFS = "miniapp_runtime_permissions"
 
         private val HUB_SHIM = """
 (function () {
@@ -514,7 +611,8 @@ class MiniAppActivity : Activity(), ServiceConnection {
     }),
     sys: Object.freeze({
       telemetry: function () { return call('sys.telemetry', {}); },
-      notify: function (options) { return call('sys.notify', options || {}); }
+      notify: function (options) { return call('sys.notify', options || {}); },
+      location: function () { return call('sys.location', {}); }
     }),
     bus: Object.freeze({
       publish: function (topic, payload) { return call('bus.publish', { topic: topic, payload: payload }); },

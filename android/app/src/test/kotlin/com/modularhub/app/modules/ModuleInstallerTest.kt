@@ -160,13 +160,13 @@ class ModuleInstallerTest {
         File(packageRoot, "src").mkdirs()
         File(packageRoot, "src/main.py").writeText("print('ok')")
         val manifest = ManifestValidator.validate(
-            manifestJson(permissions = "[\"kv_storage\", \"network\"]"),
+            manifestJson(permissions = "[\"kv_storage\", \"widgets\"]"),
             packageRoot,
             "heartbeat",
         )
 
-        assertEquals(setOf("kv_storage", "network"), manifest.permissions)
-        assertEquals(setOf("network"), manifest.unsupportedPermissions)
+        assertEquals(setOf("kv_storage", "widgets"), manifest.permissions)
+        assertEquals(setOf("widgets"), manifest.unsupportedPermissions)
     }
 
     @Test
@@ -190,6 +190,46 @@ class ModuleInstallerTest {
         assertFalse(missing.background)
         assertThrows(ModuleValidationException::class.java) {
             ManifestValidator.validate(invalidJson, packageRoot, "heartbeat")
+        }
+    }
+
+    @Test
+    fun `network hosts are validated and propagated`() {
+        val packageRoot = temp.newFolder("package-root-network-hosts")
+        File(packageRoot, "src").mkdirs()
+        File(packageRoot, "src/main.py").writeText("print('ok')")
+        val validJson = manifestJson().replace(
+            "\"preinstall\": true",
+            "\"preinstall\": true, \"network_hosts\": [\"tile.openstreetmap.org\", \"*.example.org\"]",
+        )
+
+        val manifest = ManifestValidator.validate(validJson, packageRoot, "heartbeat")
+
+        assertEquals(listOf("tile.openstreetmap.org", "*.example.org"), manifest.networkHosts)
+
+        val invalidHosts = listOf(
+            "\"https://tile.openstreetmap.org\"",
+            "\"tile.openstreetmap.org:443\"",
+            "\"*openstreetmap.org\"",
+            "\"bad host.org\"",
+        )
+        for (invalidHost in invalidHosts) {
+            val invalidJson = manifestJson().replace(
+                "\"preinstall\": true",
+                "\"preinstall\": true, \"network_hosts\": [$invalidHost]",
+            )
+            assertThrows(ModuleValidationException::class.java) {
+                ManifestValidator.validate(invalidJson, packageRoot, "heartbeat")
+            }
+        }
+
+        val tooMany = (1..21).joinToString(",") { "\"h$it.example.org\"" }
+        val tooManyJson = manifestJson().replace(
+            "\"preinstall\": true",
+            "\"preinstall\": true, \"network_hosts\": [$tooMany]",
+        )
+        assertThrows(ModuleValidationException::class.java) {
+            ManifestValidator.validate(tooManyJson, packageRoot, "heartbeat")
         }
     }
 

@@ -22,6 +22,8 @@ class SyscallDispatcher(
     private val keyValueStore: KeyValueStore,
     private val notificationGateway: NotificationGateway? = null,
     private val scriptRunner: ScriptRunner? = null,
+    private val locationProvider: LocationProvider? = null,
+    private val locationPermissionGatewayForPid: (Int) -> LocationPermissionGateway? = { null },
 ) {
     fun dispatch(
         pid: Int,
@@ -55,6 +57,7 @@ class SyscallDispatcher(
             "kv.set" -> dispatchKvSet(process.moduleId, params, id)
             "kv.delete" -> dispatchKvDelete(process.moduleId, params, id)
             "kv.list" -> dispatchKvList(process.moduleId, params, id)
+            "sys.location" -> dispatchSysLocation(process, id)
             "worker.runScript" -> dispatchWorkerRunScript(params, id)
             else -> error(id, CODE_METHOD_NOT_FOUND, "method not implemented")
         }
@@ -129,6 +132,38 @@ class SyscallDispatcher(
         } else {
             error(id, CODE_INTERNAL_ERROR, failure)
         }
+    }
+
+    private fun dispatchSysLocation(process: ProcessEntry, id: Any): JSONObject {
+        val provider = locationProvider
+            ?: return error(id, CODE_METHOD_NOT_FOUND, "method not implemented")
+        var granted = provider.hasLocationPermission()
+        if (!granted && process.kind == ProcessKind.APP) {
+            val grantedByGateway = try {
+                locationPermissionGatewayForPid(process.pid)?.requestLocationPermission() == true
+            } catch (_: Exception) {
+                false
+            }
+            granted = grantedByGateway && provider.hasLocationPermission()
+        }
+        if (!granted) {
+            return error(id, CODE_PERMISSION_DENIED, LOCATION_PERMISSION_DENIED_MESSAGE)
+        }
+        val fix = try {
+            provider.getLocation(LOCATION_TIMEOUT_MS)
+        } catch (e: Exception) {
+            return error(id, CODE_INTERNAL_ERROR, e.message ?: e.javaClass.simpleName)
+        }
+        if (fix == null) {
+            return error(id, CODE_INTERNAL_ERROR, "location unavailable")
+        }
+        return result(
+            id,
+            JSONObject()
+                .put("lat", fix.latitude)
+                .put("lng", fix.longitude)
+                .put("accuracy", fix.accuracyMeters ?: JSONObject.NULL),
+        )
     }
 
     private fun dispatchWorkerRunScript(params: JSONObject?, id: Any): JSONObject {
@@ -244,6 +279,8 @@ class SyscallDispatcher(
         const val CODE_INVALID_PARAMS = -32602
         const val CODE_PARSE_ERROR = -32700
         const val CODE_INTERNAL_ERROR = -32603
+        const val LOCATION_PERMISSION_DENIED_MESSAGE = "location permission denied by user"
+        private const val LOCATION_TIMEOUT_MS = 15_000L
         private val SCRIPT_STATE_TOPIC_REGEX = Regex("^sys\\.script\\.(\\d+)\\.state$")
 
         private val methodPermissions = mapOf(
@@ -267,6 +304,7 @@ class SyscallDispatcher(
             "kv.set",
             "kv.delete",
             "kv.list",
+            "sys.location",
             "worker.runScript",
         )
         private val allMethods = methodPermissions.keys + permissionlessMethods

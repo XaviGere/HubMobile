@@ -27,7 +27,9 @@ modulo.zip
   "version": "1.2.0",
   "description": "Prospección territorial y estado de visitas comerciales.",
   "entrypoint": "src/index.html",
-  "permissions": ["gps", "kv_storage", "mqtt", "invoke_scripts"],
+  "permissions": ["gps", "kv_storage", "mqtt", "invoke_scripts", "network"],
+  "network_hosts": ["tile.openstreetmap.org", "*.example.org"],
+  "background": true,
   "thresholds": {
     "max_temp_c": 42.0,
     "max_power_ratio": 2.5,
@@ -55,6 +57,7 @@ modulo.zip
 Campos opcionales de publicación local:
 - `preinstall`: booleano. Cuando es `true`, el Hub instala automáticamente ese paquete en el primer arranque usando el mismo camino verificado SHA-256 que una instalación manual.
 - `background`: booleano, sólo significativo en `type: "app"`. Cuando es `true`, el botón atrás de la Mini-App envía su tarea al segundo plano y mantiene viva la sesión WebView/`pid`; cuando es `false` o falta, atrás cierra la tarea con `finishAndRemoveTask()` y libera el `pid`.
+- `network_hosts`: lista opcional de hasta 20 hostnames exactos, sin esquema ni puerto. El único comodín permitido es el prefijo `*.` para subdominios (por ejemplo `*.example.org`). Sólo tiene efecto en Mini-Apps que además declaran el permiso `network`.
 
 El catálogo local empaquetado (`assets/catalog/catalog.json`) es un objeto JSON con `schema_version` y `packages`. Cada entrada de `packages` contiene `id`, `name`, `type`, `version`, `description`, `size_bytes`, `sha256` (hash del `.zip` completo), `file` (ruta relativa del `.zip`) y `preinstall`.
 
@@ -86,7 +89,7 @@ Tanto `window.Hub` (inyectado en WebViews) como el módulo `hub` (inyectado en C
 | `kv.get` / `kv.set` / `kv.delete` / `kv.list` | `kv_storage` | Persistencia clave-valor en SQLite aislada por `module_id`. `kv.get` devuelve el valor o `null`; `kv.set` devuelve `true`; `kv.delete` devuelve si la clave existía; `kv.list` devuelve la lista ordenada de claves. |
 | `mqtt.publish` / `mqtt.subscribe` | `mqtt` | Publica o escucha tópicos en el broker MQTT configurado en Perfil. |
 | `worker.runScript` | `invoke_scripts` | Ejecuta un script instalado pasando args JSON y retorna `{pid}`; el estado del proceso se publica en el bus interno en `sys.script.<pid>.state` con `{pid, state, detail}`. |
-| `sys.location` | `gps` | Retorna `{lat, lng, accuracy}` desde `FusedLocationProviderClient`. |
+| `sys.location` | `gps` | Retorna `{lat, lng, accuracy}` usando `android.location.LocationManager` (sin Google Play Services). Usa la última ubicación conocida reciente (< 2 min) o una actualización única GPS/NETWORK con timeout de 15 s. |
 | `sys.notify` | `notifications` | Lanza una notificación nativa en Android. |
 | `sys.telemetry` | (ninguno) | Retorna temperatura actual, batería % y consumo proporcional. |
 | `bus.publish` | *(ninguno)* | Publica un evento JSON en un tópico interno en memoria (`topic`, `payload`) hacia otros módulos activos. |
@@ -95,6 +98,10 @@ Tanto `window.Hub` (inyectado en WebViews) como el módulo `hub` (inyectado en C
 El `module_id` del KV siempre se deriva del `pid` autenticado por el puente. Si `params` contiene `module_id`, la llamada se rechaza con `-32602`; otros campos desconocidos se ignoran. Las claves KV tienen entre 1 y 128 caracteres y cada valor serializado como JSON está limitado a 256 KB.
 
 `bus` se acepta como permiso declarativo en `manifest.json` para compatibilidad futura, pero en la v1 los métodos `bus.publish` y `bus.subscribe` no lo exigen.
+
+La primera vez que una Mini-App con permiso `gps` invoca `sys.location`, `MiniAppActivity` solicita el permiso Android de ubicación en runtime. Si el usuario lo niega, o si un script llama al método sin que el permiso Android ya esté concedido, el orquestador responde `-32001` con mensaje `location permission denied by user`; el servicio nunca muestra prompts en nombre de scripts. El shim expone `Hub.sys.location()` en Mini-Apps y `hub.sys.location()` en Python.
+
+La red de las Mini-Apps está mediada por origen y por allowlist: sin permiso `network`, todo subrecurso externo se bloquea. Con `network`, los subrecursos externos sólo pasan si son `https` y su host coincide exactamente con `network_hosts` (o con un subdominio cuando la entrada empieza con `*.`); `http` se bloquea siempre y los bloqueos se registran únicamente con el host, sin query ni credenciales. Las URLs permitidas no se interceptan ni modifican, por lo que `fetch`/CORS se comportan como en un WebView normal. La navegación top-level fuera del origen propio sigue abriéndose en el navegador del sistema únicamente cuando el módulo declara `network`.
 
 ---
 
@@ -138,7 +145,7 @@ Los nombres usan solo `[a-zA-Z0-9_]` (sin puntos), porque muchos clientes LLM re
 | `headless_browser` | Medio | Máx. 2 WebViews off-screen simultáneos por defecto. |
 | `local_ai` | **Alto** (recursos) | Puede ocupar 2–3 GB de RAM; sujeto al Watchdog térmico. |
 | `widgets` | Bajo | Actualiza widgets de pantalla de inicio. |
-| `network` | Medio | Declarativo en v1 (Python abre sockets sin mediación). Uso sólo en redes propias o autorizadas. |
+| `network` | Medio | En Mini-Apps habilita subrecursos `https` limitados por `network_hosts` y navegación externa al navegador del sistema. En scripts Python sigue siendo declarativo en v1 (Python abre sockets sin mediación). Uso sólo en redes propias o autorizadas. |
 
 ### 4.2. Métodos nuevos del SDK
 

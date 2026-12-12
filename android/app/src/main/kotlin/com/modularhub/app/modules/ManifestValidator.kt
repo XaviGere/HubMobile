@@ -13,6 +13,7 @@ data class ValidatedManifest(
     val permissions: Set<String>,
     val unsupportedPermissions: Set<String>,
     val background: Boolean,
+    val networkHosts: List<String>,
     val manifestJson: String,
 )
 
@@ -27,13 +28,13 @@ object ManifestValidator {
         "invoke_scripts",
         "notifications",
         "bus",
+        "network",
     )
     val roadmapPermissions = setOf(
         "ui_automation",
         "headless_browser",
         "local_ai",
         "widgets",
-        "network",
     )
     val knownPermissions = supportedPermissions + roadmapPermissions
 
@@ -73,6 +74,7 @@ object ManifestValidator {
         validateMcpTools(manifest)
         validatePreinstall(manifest)
         val background = readOptionalBoolean(manifest, "background")
+        val networkHosts = readNetworkHosts(manifest)
 
         return ValidatedManifest(
             id = id,
@@ -84,6 +86,7 @@ object ManifestValidator {
             permissions = permissions,
             unsupportedPermissions = permissions intersect roadmapPermissions,
             background = background,
+            networkHosts = networkHosts,
             manifestJson = manifestJson,
         )
     }
@@ -116,6 +119,26 @@ object ManifestValidator {
             permissions.add(permission)
         }
         return permissions
+    }
+
+    private fun readNetworkHosts(manifest: JSONObject): List<String> {
+        if (!manifest.has("network_hosts") || manifest.isNull("network_hosts")) return emptyList()
+        val array = manifest.optJSONArray("network_hosts")
+            ?: throw ModuleValidationException("network_hosts debe ser una lista")
+        if (array.length() > 20) {
+            throw ModuleValidationException("network_hosts admite un máximo de 20 hosts")
+        }
+        val hosts = mutableListOf<String>()
+        for (index in 0 until array.length()) {
+            val host = array.opt(index) as? String
+                ?: throw ModuleValidationException("network_hosts[$index] debe ser un string")
+            val normalized = host.trim().lowercase()
+            if (!NetworkHostMatcher.isValidPattern(normalized)) {
+                throw ModuleValidationException("network_hosts[$index] no es un hostname válido")
+            }
+            if (normalized !in hosts) hosts.add(normalized)
+        }
+        return hosts
     }
 
     private fun validateMcpTools(manifest: JSONObject) {

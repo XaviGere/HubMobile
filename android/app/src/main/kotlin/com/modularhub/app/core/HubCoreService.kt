@@ -40,6 +40,7 @@ data class MiniAppSession(
     val entrypoint: String,
     val permissions: Set<String>,
     val background: Boolean,
+    val networkHosts: List<String>,
 )
 
 class HubCoreService : Service() {
@@ -57,6 +58,10 @@ class HubCoreService : Service() {
                 override fun runScript(scriptId: String, argsJson: String): Int {
                     return startScript(scriptId, argsJson)
                 }
+            },
+            locationProvider = AndroidLocationProvider(applicationContext),
+            locationPermissionGatewayForPid = { pid ->
+                synchronized(locationPermissionGatewaysLock) { locationPermissionGateways[pid] }
             },
         )
     }
@@ -80,6 +85,8 @@ class HubCoreService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingLock = Any()
     private val pendingScripts = mutableListOf<PendingScript>()
+    private val locationPermissionGatewaysLock = Any()
+    private val locationPermissionGateways = mutableMapOf<Int, LocationPermissionGateway>()
 
     private val workerLock = Any()
     private var worker: IPythonWorker? = null
@@ -234,11 +241,25 @@ class HubCoreService : Service() {
             entrypoint = prepared.entrypoint,
             permissions = prepared.permissions,
             background = prepared.background,
+            networkHosts = prepared.networkHosts,
         )
     }
 
     fun closeMiniAppSession(pid: Int) {
+        unregisterLocationPermissionGateway(pid)
         processTable.unregister(pid)
+    }
+
+    fun registerLocationPermissionGateway(pid: Int, gateway: LocationPermissionGateway) {
+        synchronized(locationPermissionGatewaysLock) {
+            locationPermissionGateways[pid] = gateway
+        }
+    }
+
+    fun unregisterLocationPermissionGateway(pid: Int) {
+        synchronized(locationPermissionGatewaysLock) {
+            locationPermissionGateways.remove(pid)
+        }
     }
 
     fun dispatchRequest(pid: Int, requestJson: String): String {

@@ -24,6 +24,7 @@ data class PreparedMiniApp(
     val entrypoint: String,
     val permissions: Set<String>,
     val background: Boolean,
+    val networkHosts: List<String>,
 )
 
 data class CatalogPackageState(
@@ -139,6 +140,7 @@ class ModuleInstaller(
             entrypoint = prepared.manifest.entrypoint,
             permissions = prepared.manifest.permissions,
             background = prepared.manifest.background,
+            networkHosts = prepared.manifest.networkHosts,
         )
     }
 

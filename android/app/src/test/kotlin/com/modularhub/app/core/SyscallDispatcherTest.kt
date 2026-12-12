@@ -318,6 +318,107 @@ class SyscallDispatcherTest {
     }
 
     @Test
+    fun `sys location returns fix after runtime permission is granted for a miniapp`() {
+        val bus = InMemoryBus()
+        val table = ProcessTable(bus)
+        val provider = FakeLocationProvider(granted = false)
+        var gatewayCalled = false
+        val dispatcher = SyscallDispatcher(
+            table,
+            bus,
+            telemetry,
+            InMemoryKeyValueStore(),
+            locationProvider = provider,
+            locationPermissionGatewayForPid = {
+                object : LocationPermissionGateway {
+                    override fun requestLocationPermission(): Boolean {
+                        gatewayCalled = true
+                        provider.granted = true
+                        return true
+                    }
+                }
+            },
+        )
+        val pid = table.register("mapa_comercios", ProcessKind.APP, setOf("gps"))
+
+        val response = dispatcher.dispatch(pid, "sys.location", null)
+        val result = response.getJSONObject("result")
+
+        assertTrue(gatewayCalled)
+        assertEquals(-32.9468, result.getDouble("lat"), 0.000001)
+        assertEquals(-60.6393, result.getDouble("lng"), 0.000001)
+        assertEquals(8.0, result.getDouble("accuracy"), 0.001)
+    }
+
+    @Test
+    fun `sys location does not request runtime permission for scripts`() {
+        val bus = InMemoryBus()
+        val table = ProcessTable(bus)
+        val provider = FakeLocationProvider(granted = false)
+        var gatewayCalled = false
+        val dispatcher = SyscallDispatcher(
+            table,
+            bus,
+            telemetry,
+            InMemoryKeyValueStore(),
+            locationProvider = provider,
+            locationPermissionGatewayForPid = {
+                object : LocationPermissionGateway {
+                    override fun requestLocationPermission(): Boolean {
+                        gatewayCalled = true
+                        return false
+                    }
+                }
+            },
+        )
+        val pid = table.register("heartbeat", ProcessKind.SCRIPT, setOf("gps"))
+
+        val response = dispatcher.dispatch(pid, "sys.location", null)
+        val error = response.getJSONObject("error")
+
+        assertFalse(gatewayCalled)
+        assertEquals(-32001, error.getInt("code"))
+        assertEquals("location permission denied by user", error.getString("message"))
+    }
+
+    @Test
+    fun `sys location is denied when runtime permission is rejected`() {
+        val bus = InMemoryBus()
+        val table = ProcessTable(bus)
+        val provider = FakeLocationProvider(granted = false)
+        val dispatcher = SyscallDispatcher(
+            table,
+            bus,
+            telemetry,
+            InMemoryKeyValueStore(),
+            locationProvider = provider,
+            locationPermissionGatewayForPid = {
+                object : LocationPermissionGateway {
+                    override fun requestLocationPermission(): Boolean = false
+                }
+            },
+        )
+        val pid = table.register("mapa_comercios", ProcessKind.APP, setOf("gps"))
+
+        val response = dispatcher.dispatch(pid, "sys.location", null)
+        val error = response.getJSONObject("error")
+
+        assertEquals(-32001, error.getInt("code"))
+        assertEquals("location permission denied by user", error.getString("message"))
+    }
+
+    private class FakeLocationProvider(
+        var granted: Boolean,
+    ) : LocationProvider {
+        override fun hasLocationPermission(): Boolean = granted
+
+        override fun getLocation(timeoutMillis: Long): LocationFix? {
+            if (!granted) return null
+            return LocationFix(latitude = -32.9468, longitude = -60.6393, accuracyMeters = 8.0f)
+        }
+    }
+
+    @Test
     fun `bus listeners receive events only after subscribing to the topic`() {
         val bus = InMemoryBus()
         val table = ProcessTable(bus)
