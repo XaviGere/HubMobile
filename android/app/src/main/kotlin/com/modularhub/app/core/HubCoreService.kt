@@ -35,9 +35,11 @@ import java.util.concurrent.Executors
 data class MiniAppSession(
     val pid: Int,
     val moduleId: String,
+    val name: String,
     val moduleDir: String,
     val entrypoint: String,
     val permissions: Set<String>,
+    val background: Boolean,
 )
 
 class HubCoreService : Service() {
@@ -227,9 +229,11 @@ class HubCoreService : Service() {
         return MiniAppSession(
             pid = pid,
             moduleId = prepared.moduleId,
+            name = prepared.name,
             moduleDir = prepared.moduleDir,
             entrypoint = prepared.entrypoint,
             permissions = prepared.permissions,
+            background = prepared.background,
         )
     }
 

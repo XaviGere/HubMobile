@@ -170,6 +170,30 @@ class ModuleInstallerTest {
     }
 
     @Test
+    fun `background manifest field is optional and boolean`() {
+        val packageRoot = temp.newFolder("package-root-background")
+        File(packageRoot, "src").mkdirs()
+        File(packageRoot, "src/main.py").writeText("print('ok')")
+        val enabledJson = manifestJson().replace(
+            "\"preinstall\": true",
+            "\"preinstall\": true, \"background\": true",
+        )
+        val invalidJson = manifestJson().replace(
+            "\"preinstall\": true",
+            "\"preinstall\": true, \"background\": \"yes\"",
+        )
+
+        val enabled = ManifestValidator.validate(enabledJson, packageRoot, "heartbeat")
+        val missing = ManifestValidator.validate(manifestJson(), packageRoot, "heartbeat")
+
+        assertTrue(enabled.background)
+        assertFalse(missing.background)
+        assertThrows(ModuleValidationException::class.java) {
+            ManifestValidator.validate(invalidJson, packageRoot, "heartbeat")
+        }
+    }
+
+    @Test
     fun `preinstall installs only when registry is empty`() {
         val zipBytes = validZip()
         val fixture = fixture(zipBytes)

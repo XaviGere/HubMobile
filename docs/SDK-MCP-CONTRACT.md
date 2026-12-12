@@ -54,6 +54,7 @@ modulo.zip
 
 Campos opcionales de publicación local:
 - `preinstall`: booleano. Cuando es `true`, el Hub instala automáticamente ese paquete en el primer arranque usando el mismo camino verificado SHA-256 que una instalación manual.
+- `background`: booleano, sólo significativo en `type: "app"`. Cuando es `true`, el botón atrás de la Mini-App envía su tarea al segundo plano y mantiene viva la sesión WebView/`pid`; cuando es `false` o falta, atrás cierra la tarea con `finishAndRemoveTask()` y libera el `pid`.
 
 El catálogo local empaquetado (`assets/catalog/catalog.json`) es un objeto JSON con `schema_version` y `packages`. Cada entrada de `packages` contiene `id`, `name`, `type`, `version`, `description`, `size_bytes`, `sha256` (hash del `.zip` completo), `file` (ruta relativa del `.zip`) y `preinstall`.
 

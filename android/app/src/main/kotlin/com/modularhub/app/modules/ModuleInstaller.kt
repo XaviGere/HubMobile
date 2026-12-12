@@ -19,9 +19,11 @@ data class PreparedScript(
 
 data class PreparedMiniApp(
     val moduleId: String,
+    val name: String,
     val moduleDir: String,
     val entrypoint: String,
     val permissions: Set<String>,
+    val background: Boolean,
 )
 
 data class CatalogPackageState(
@@ -132,9 +134,11 @@ class ModuleInstaller(
         val prepared = prepareInstalledModule(moduleId, "app")
         return PreparedMiniApp(
             moduleId = moduleId,
+            name = prepared.manifest.name,
             moduleDir = prepared.moduleDir.absolutePath,
             entrypoint = prepared.manifest.entrypoint,
             permissions = prepared.manifest.permissions,
+            background = prepared.manifest.background,
         )
     }
 

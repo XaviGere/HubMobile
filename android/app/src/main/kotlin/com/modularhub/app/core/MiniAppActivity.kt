@@ -1,11 +1,13 @@
 package com.modularhub.app.core
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -47,6 +49,7 @@ class MiniAppActivity : Activity(), ServiceConnection {
     private var bound = false
     private var sessionPid: Int? = null
     private var moduleId: String? = null
+    private var backgroundEnabled = false
 
     @Volatile
     private var jsReplyProxy: JavaScriptReplyProxy? = null
@@ -85,7 +88,11 @@ class MiniAppActivity : Activity(), ServiceConnection {
                 mainHandler.post {
                     if (!isFinishing && !isDestroyed) {
                         sessionPid = session.pid
+                        backgroundEnabled = session.background
+                        updateTaskDescription(session)
                         configureWebView(session)
+                    } else {
+                        service.closeMiniAppSession(session.pid)
                     }
                 }
             } catch (e: Exception) {
@@ -98,6 +105,16 @@ class MiniAppActivity : Activity(), ServiceConnection {
     override fun onServiceDisconnected(name: ComponentName?) {
         core = null
         bound = false
+    }
+
+    override fun onBackPressed() {
+        if (backgroundEnabled) {
+            if (!moveTaskToBack(true)) {
+                finishAndRemoveTask()
+            }
+        } else {
+            finishAndRemoveTask()
+        }
     }
 
     override fun onDestroy() {
@@ -124,6 +141,22 @@ class MiniAppActivity : Activity(), ServiceConnection {
         ioExecutor.shutdownNow()
         rootLayout = null
         super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun updateTaskDescription(session: MiniAppSession) {
+        val iconFile = File(session.moduleDir, "icon.png")
+        val icon = if (iconFile.isFile) {
+            BitmapFactory.decodeFile(iconFile.absolutePath)
+        } else {
+            null
+        }
+        val description = if (icon != null) {
+            ActivityManager.TaskDescription(session.name, icon)
+        } else {
+            ActivityManager.TaskDescription(session.name)
+        }
+        setTaskDescription(description)
     }
 
     private fun configureWebView(session: MiniAppSession) {
@@ -504,6 +537,8 @@ class MiniAppActivity : Activity(), ServiceConnection {
         fun createIntent(context: Context, moduleId: String): Intent {
             return Intent(context, MiniAppActivity::class.java)
                 .putExtra(EXTRA_MODULE_ID, moduleId)
+                .setData(Uri.parse("hubapp://$moduleId"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
         }
     }
 }

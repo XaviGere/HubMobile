@@ -12,6 +12,7 @@ data class ValidatedManifest(
     val entrypoint: String,
     val permissions: Set<String>,
     val unsupportedPermissions: Set<String>,
+    val background: Boolean,
     val manifestJson: String,
 )
 
@@ -71,6 +72,7 @@ object ManifestValidator {
 
         validateMcpTools(manifest)
         validatePreinstall(manifest)
+        val background = readOptionalBoolean(manifest, "background")
 
         return ValidatedManifest(
             id = id,
@@ -81,6 +83,7 @@ object ManifestValidator {
             entrypoint = entrypoint,
             permissions = permissions,
             unsupportedPermissions = permissions intersect roadmapPermissions,
+            background = background,
             manifestJson = manifestJson,
         )
     }
@@ -134,6 +137,12 @@ object ManifestValidator {
         if (manifest.opt("preinstall") !is Boolean) {
             throw ModuleValidationException("preinstall debe ser booleano")
         }
+    }
+
+    private fun readOptionalBoolean(manifest: JSONObject, key: String): Boolean {
+        if (!manifest.has(key) || manifest.isNull(key)) return false
+        return manifest.opt(key) as? Boolean
+            ?: throw ModuleValidationException("$key debe ser booleano")
     }
 
     private fun requiredString(manifest: JSONObject, key: String): String {
