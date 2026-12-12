@@ -19,8 +19,9 @@
   var DEFAULT_CENTER = { lat: -32.9468, lng: -60.6393, zoom: 13 };
   var TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   var OVERPASS_ENDPOINTS = Object.freeze([
+    'https://ovp.dresel.systems/api-sa/interpreter',
     'https://overpass.private.coffee/api/interpreter',
-    'https://overpass.kumi.systems/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
     'https://overpass-api.de/api/interpreter'
   ]);
   var OVERPASS_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -281,7 +282,7 @@
 
   async function fetchOverpassJson(endpoint, query) {
     var controller = new AbortController();
-    var timeout = setTimeout(function () { controller.abort(); }, 25000);
+    var timeout = setTimeout(function () { controller.abort(); }, 20000);
     try {
       var response;
       try {
@@ -361,7 +362,7 @@
       bounds.getEast().toFixed(6)
     ].join(',');
     var amenities = 'restaurant|cafe|bar|fast_food|pharmacy|pub|ice_cream|food_court';
-    return '[out:json][timeout:25];\n' +
+    return '[out:json][timeout:20];\n' +
       '(\n' +
       '  node["shop"](' + bbox + ');\n' +
       '  way["shop"](' + bbox + ');\n' +

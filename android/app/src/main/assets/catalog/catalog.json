@@ -13,14 +13,14 @@
     },
     {
       "description": "Prospección territorial con mapa OpenStreetMap, seguimiento de comercios y estados comerciales.",
-      "file": "packages/mapa_comercios-0.1.1.zip",
+      "file": "packages/mapa_comercios-0.1.2.zip",
       "id": "mapa_comercios",
       "name": "Mapa Comercios",
       "preinstall": true,
-      "sha256": "2d6c5d6c2c81def24615e90960110550c9005d95e337aa77913e9d905ee584ba",
-      "size_bytes": 66987,
+      "sha256": "f0e9617b0ac4fbcfbbacd7093ce5e21a6816e3b4044b38fde84bedbf42f3e509",
+      "size_bytes": 67019,
       "type": "app",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
       "description": "Mini-App de prueba: telemetría, notas KV persistentes, bus interno, notificaciones y ejecución de Heartbeat.",
