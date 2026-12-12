@@ -18,7 +18,12 @@
 
   var DEFAULT_CENTER = { lat: -32.9468, lng: -60.6393, zoom: 13 };
   var TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-  var OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
+  var OVERPASS_ENDPOINTS = Object.freeze([
+    'https://overpass.private.coffee/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+    'https://overpass-api.de/api/interpreter'
+  ]);
+  var OVERPASS_CACHE_TTL_MS = 10 * 60 * 1000;
   var INDEX_KEY = 'index';
   var VIEW_KEY = 'view';
   var PROSPECT_PREFIX = 'p:';
@@ -35,6 +40,8 @@
   var toastTimer = null;
   var tileErrorShown = false;
   var saveViewTimer = null;
+  var overpassCache = new Map();
+  var lastWorkingOverpassEndpoint = null;
 
   document.addEventListener('DOMContentLoaded', init);
 
@@ -192,41 +199,158 @@
     dom.btnSearchHere.textContent = 'Buscando...';
     try {
       var bounds = map.getBounds();
-      var query = buildOverpassQuery(bounds);
-      var controller = new AbortController();
-      var timeout = setTimeout(function () { controller.abort(); }, 25000);
-      var response;
-      try {
-        response = await fetch(OVERPASS_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' },
-          body: 'data=' + encodeURIComponent(query),
-          signal: controller.signal
-        });
-      } finally {
-        clearTimeout(timeout);
+      var cacheKey = overpassCacheKey(bounds);
+      var cached = readOverpassCache(cacheKey);
+      if (cached) {
+        suggestions = cached.suggestions.slice();
+      } else {
+        var query = buildOverpassQuery(bounds);
+        var data = await fetchOverpassJsonWithFallback(query);
+        suggestions = parseOverpassElements(data && data.elements);
+        writeOverpassCache(cacheKey, suggestions);
       }
-      if (!response.ok) {
-        throw new Error('Overpass respondió ' + response.status);
-      }
-      var data = await response.json();
-      if (data && data.error) {
-        throw new Error(String(data.error));
-      }
-      suggestions = parseOverpassElements(data && data.elements);
       renderSuggestions();
       toast(suggestions.length === 0
         ? 'No se encontraron comercios sugeridos en esta zona'
         : suggestions.length + ' comercios sugeridos');
     } catch (error) {
       console.warn('Búsqueda Overpass falló', error);
-      toast(error && error.name === 'AbortError'
-        ? 'La búsqueda de comercios superó el tiempo de espera'
-        : 'No se pudieron buscar comercios; revisá la conexión');
+      toast('No se pudieron buscar comercios: ' + overpassErrorReason(error));
     } finally {
       dom.btnSearchHere.disabled = false;
       dom.btnSearchHere.textContent = originalText;
     }
+  }
+
+  function overpassCacheKey(bounds) {
+    return [
+      bounds.getSouth(),
+      bounds.getWest(),
+      bounds.getNorth(),
+      bounds.getEast()
+    ].map(function (value) {
+      return Number(value).toFixed(3);
+    }).join(',');
+  }
+
+  function readOverpassCache(key) {
+    var entry = overpassCache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.createdAt >= OVERPASS_CACHE_TTL_MS) {
+      overpassCache.delete(key);
+      return null;
+    }
+    return entry;
+  }
+
+  function writeOverpassCache(key, items) {
+    overpassCache.set(key, {
+      createdAt: Date.now(),
+      suggestions: items.slice()
+    });
+  }
+
+  async function fetchOverpassJsonWithFallback(query) {
+    var order = overpassEndpointOrder();
+    var lastError = null;
+    for (var i = 0; i < order.length; i += 1) {
+      var endpointIndex = order[i];
+      var endpoint = OVERPASS_ENDPOINTS[endpointIndex];
+      try {
+        var data = await fetchOverpassJson(endpoint, query);
+        lastWorkingOverpassEndpoint = endpointIndex;
+        return data;
+      } catch (error) {
+        lastError = error;
+        console.warn('Overpass falló en ' + endpoint, error);
+      }
+    }
+    throw lastError || new Error('No hay endpoints Overpass configurados');
+  }
+
+  function overpassEndpointOrder() {
+    var order = [];
+    if (typeof lastWorkingOverpassEndpoint === 'number' && OVERPASS_ENDPOINTS[lastWorkingOverpassEndpoint]) {
+      order.push(lastWorkingOverpassEndpoint);
+    }
+    for (var i = 0; i < OVERPASS_ENDPOINTS.length; i += 1) {
+      if (order.indexOf(i) === -1) order.push(i);
+    }
+    return order;
+  }
+
+  async function fetchOverpassJson(endpoint, query) {
+    var controller = new AbortController();
+    var timeout = setTimeout(function () { controller.abort(); }, 25000);
+    try {
+      var response;
+      try {
+        response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' },
+          body: 'data=' + encodeURIComponent(query),
+          signal: controller.signal
+        });
+      } catch (error) {
+        throw overpassNetworkError(error);
+      }
+      if (response.status !== 200) {
+        throw new Error('HTTP ' + response.status);
+      }
+      var data;
+      try {
+        data = await response.json();
+      } catch (error) {
+        throw new Error('JSON inválido');
+      }
+      var responseError = overpassResponseError(data);
+      if (responseError) {
+        throw new Error(responseError);
+      }
+      return data;
+    } catch (error) {
+      if (error && error.name === 'AbortError') {
+        throw new Error('Tiempo de espera agotado');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  function overpassNetworkError(error) {
+    if (error && error.name === 'AbortError') {
+      return new Error('Tiempo de espera agotado');
+    }
+    return new Error('Error de red o host inaccesible');
+  }
+
+  function overpassResponseError(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return 'Respuesta JSON inválida';
+    }
+    if (data.error) {
+      return overpassErrorValue(data.error);
+    }
+    if (typeof data.remark === 'string' && /runtime error/i.test(data.remark)) {
+      return data.remark;
+    }
+    return null;
+  }
+
+  function overpassErrorValue(value) {
+    if (typeof value === 'string') return value;
+    try {
+      return JSON.stringify(value);
+    } catch (error) {
+      return String(value);
+    }
+  }
+
+  function overpassErrorReason(error) {
+    if (!error) return 'motivo desconocido';
+    if (error.name === 'AbortError') return 'Tiempo de espera agotado';
+    return error.message || String(error);
   }
 
   function buildOverpassQuery(bounds) {

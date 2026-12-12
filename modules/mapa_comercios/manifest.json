@@ -2,11 +2,11 @@
   "id": "mapa_comercios",
   "name": "Mapa Comercios",
   "type": "app",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Prospección territorial con mapa OpenStreetMap, seguimiento de comercios y estados comerciales.",
   "entrypoint": "src/index.html",
   "permissions": ["kv_storage", "gps", "network"],
-  "network_hosts": ["tile.openstreetmap.org", "overpass-api.de"],
+  "network_hosts": ["tile.openstreetmap.org", "overpass.private.coffee", "overpass.kumi.systems", "overpass-api.de"],
   "background": true,
   "preinstall": true,
   "mcp_tools": [
