@@ -44,7 +44,7 @@ class _HubShellState extends State<HubShell> {
     return Scaffold(
       body: IndexedStack(
         index: _index,
-        children: const [AppsScreen(), ScriptsScreen(), StoreScreen(), ProfileScreen()],
+        children: [const AppsScreen(), ScriptsScreen(), const StoreScreen(), const ProfileScreen()],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,

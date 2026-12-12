@@ -7,21 +7,23 @@ import 'script_detail_screen.dart';
 
 /// UI-SPEC §3.2 — Centro de mando y telemetría general.
 class ScriptsScreen extends StatelessWidget {
-  const ScriptsScreen({super.key});
+  ScriptsScreen({super.key, HubState? state}) : state = state ?? hub;
+
+  final HubState state;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Scripts')),
       body: ListenableBuilder(
-        listenable: hub,
+        listenable: state,
         builder: (context, _) => ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            const _TelemetryPanel(),
+            _TelemetryPanel(state),
             const SectionTitle('Scripts instalados'),
-            for (final s in hub.scripts) ...[
-              _ScriptCard(s),
+            for (final s in state.scripts) ...[
+              _ScriptCard(s, state),
               const SizedBox(height: 10),
             ],
           ],
@@ -32,7 +34,9 @@ class ScriptsScreen extends StatelessWidget {
 }
 
 class _TelemetryPanel extends StatefulWidget {
-  const _TelemetryPanel();
+  const _TelemetryPanel(this.state);
+
+  final HubState state;
 
   @override
   State<_TelemetryPanel> createState() => _TelemetryPanelState();
@@ -43,66 +47,72 @@ class _TelemetryPanelState extends State<_TelemetryPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final active = hub.serviceActive;
-    final ramPct = hub.ramUsed / hub.globalRamLimit;
-    final tempColor = hub.tempC >= hub.globalMaxTemp
-        ? HubColors.err
-        : hub.tempC >= hub.globalMaxTemp - 3
-            ? HubColors.warn
-            : cs.onSurface;
+    return ListenableBuilder(
+      listenable: widget.state,
+      builder: (context, _) {
+        final state = widget.state;
+        final cs = Theme.of(context).colorScheme;
+        final active = state.serviceActive;
+        final ramPct = state.ramUsed / state.globalRamLimit;
+        final tempColor = state.tempC >= state.globalMaxTemp
+            ? HubColors.err
+            : state.tempC >= state.globalMaxTemp - 3
+                ? HubColors.warn
+                : cs.onSurface;
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => setState(() => _expanded = !_expanded),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              StatusBadge(active ? 'SERVICIO ACTIVO' : 'DETENIDO',
-                  active ? HubColors.ok : HubColors.idle),
-              const Spacer(),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: HubColors.err,
-                  foregroundColor: Colors.white,
-                  visualDensity: VisualDensity.compact,
+        return Card(
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  StatusBadge(active ? 'SERVICIO ACTIVO' : 'DETENIDO',
+                      active ? HubColors.ok : HubColors.idle),
+                  const Spacer(),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: HubColors.err,
+                      foregroundColor: Colors.white,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: active ? state.killAll : null,
+                    icon: const Icon(Icons.dangerous_outlined, size: 18),
+                    label: const Text('Kill All'),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  _metric('RAM', '${state.ramUsed.round()} / ${state.globalRamLimit.round()} MB',
+                      ramPct > 0.85 ? HubColors.warn : cs.onSurface),
+                  _metric('Batería', '${state.tempC.toStringAsFixed(1)} °C', tempColor),
+                  _metric('Consumo', '+${state.powerPct.round()}% s/ base',
+                      state.powerPct > 100 ? HubColors.warn : cs.onSurface),
+                ]),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: ramPct.clamp(0, 1),
+                    minHeight: 4,
+                    backgroundColor: cs.surfaceContainerHigh,
+                    color: ramPct > 0.85 ? HubColors.warn : HubColors.ok,
+                  ),
                 ),
-                onPressed: active ? hub.killAll : null,
-                icon: const Icon(Icons.dangerous_outlined, size: 18),
-                label: const Text('Kill All'),
-              ),
-            ]),
-            const SizedBox(height: 12),
-            Row(children: [
-              _metric('RAM', '${hub.ramUsed.round()} / ${hub.globalRamLimit.round()} MB',
-                  ramPct > 0.85 ? HubColors.warn : cs.onSurface),
-              _metric('Batería', '${hub.tempC.toStringAsFixed(1)} °C', tempColor),
-              _metric('Consumo', '+${hub.powerPct.round()}% s/ base',
-                  hub.powerPct > 100 ? HubColors.warn : cs.onSurface),
-            ]),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: ramPct.clamp(0, 1),
-                minHeight: 4,
-                backgroundColor: cs.surfaceContainerHigh,
-                color: ramPct > 0.85 ? HubColors.warn : HubColors.ok,
-              ),
+                AnimatedCrossFade(
+                  duration: const Duration(milliseconds: 200),
+                  crossFadeState: _expanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+                  firstChild: Center(
+                    child: Icon(Icons.expand_more, size: 20, color: cs.onSurfaceVariant),
+                  ),
+                  secondChild: _breakdown(context),
+                ),
+              ]),
             ),
-            AnimatedCrossFade(
-              duration: const Duration(milliseconds: 200),
-              crossFadeState: _expanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-              firstChild: Center(
-                child: Icon(Icons.expand_more, size: 20, color: cs.onSurfaceVariant),
-              ),
-              secondChild: _breakdown(context),
-            ),
-          ]),
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -121,9 +131,9 @@ class _TelemetryPanelState extends State<_TelemetryPanel> {
   Widget _breakdown(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final rows = <({String name, String kind, double ram, int threads, double cpu, int restarts})>[
-      for (final s in hub.scripts.where((s) => s.status == RunStatus.running))
+      for (final s in widget.state.scripts.where((s) => s.status == RunStatus.running))
         (name: s.name, kind: 'SCRIPT', ram: s.ramMb, threads: s.threads, cpu: s.cpuSeconds, restarts: s.restarts),
-      for (final a in hub.apps.where((a) => a.active))
+      for (final a in widget.state.apps.where((a) => a.active))
         (name: a.name, kind: 'APP', ram: a.ramWhenActive, threads: 1, cpu: 0, restarts: 0),
     ];
     final maxRam = rows.isEmpty ? 1.0 : rows.map((r) => r.ram).reduce((a, b) => a > b ? a : b);
@@ -166,8 +176,9 @@ class _TelemetryPanelState extends State<_TelemetryPanel> {
 }
 
 class _ScriptCard extends StatelessWidget {
-  const _ScriptCard(this.s);
+  const _ScriptCard(this.s, this.state);
   final HubScript s;
+  final HubState state;
 
   @override
   Widget build(BuildContext context) {
@@ -205,13 +216,13 @@ class _ScriptCard extends StatelessWidget {
             ),
             IconButton(
               tooltip: 'Iniciar',
-              onPressed: running ? null : () => hub.start(s),
+              onPressed: running ? null : () => state.start(s),
               icon: const Icon(Icons.play_arrow_rounded),
               color: HubColors.ok,
             ),
             IconButton(
               tooltip: 'Detener',
-              onPressed: running ? () => hub.stop(s) : null,
+              onPressed: running ? () => state.stop(s) : null,
               icon: const Icon(Icons.stop_rounded),
               color: HubColors.err,
             ),

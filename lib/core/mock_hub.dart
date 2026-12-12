@@ -117,21 +117,20 @@ class HubState extends ChangeNotifier {
       s.ramMb = s.baseRam;
       s.uptime = const Duration(minutes: 12, seconds: 31);
     }
-    final crashed = scripts.firstWhere((s) => s.status == RunStatus.crashed);
-    _log(crashed, 'ERROR', 'ConnectionError: HTTPSConnectionPool timeout');
-    _log(crashed, 'WARN', 'Reintento ${crashed.retries}/3 agotado');
+    for (final crashed in scripts.where((s) => s.status == RunStatus.crashed)) {
+      _log(crashed, 'ERROR', 'ConnectionError: HTTPSConnectionPool timeout');
+      _log(crashed, 'WARN', 'Reintento ${crashed.retries}/3 agotado');
+    }
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     if (_useNativeBackend) {
-      final heartbeatScript = scripts.firstWhere((s) => s.id == 'heartbeat');
       _coreEventSub = HubChannel.instance.events.listen(
         _onCoreEvent,
         onError: (Object error) {
-          _log(heartbeatScript, 'ERROR', 'Canal de eventos nativo: $error');
+          debugPrint('Canal de eventos nativo: $error');
           notifyListeners();
         },
       );
-      unawaited(refreshStoreCatalog());
-      unawaited(refreshInstalledApps());
+      unawaited(_bootstrapNativeModules());
     }
   }
 
@@ -141,8 +140,8 @@ class HubState extends ChangeNotifier {
   bool get usesNativeBackend => _useNativeBackend;
   StreamSubscription<HubEvent>? _coreEventSub;
   Future<void>? _storeCatalogRefreshTail;
-  int? _heartbeatPid;
-  DateTime? _heartbeatStartedAt;
+  final _scriptPids = <String, int>{};
+  final _scriptStartedAt = <String, DateTime>{};
 
   // ---- Apariencia ----
   ThemeMode themeMode = ThemeMode.dark;
@@ -225,41 +224,43 @@ class HubState extends ChangeNotifier {
           ),
         ];
 
-  final scripts = <HubScript>[
-    HubScript(
-      id: 'heartbeat',
-      name: 'Heartbeat',
-      description: 'Script de prueba: cuenta latidos, guarda el contador en KV y emite logs en los 4 niveles.',
-      status: _usesNativeAndroidBackend() ? RunStatus.idle : RunStatus.running,
-      baseRam: 24,
-      env: {'INTERVAL_SEC': '1', 'LOG_LEVEL': 'INFO'},
-      permissions: ['kv_storage'],
-    ),
-    HubScript(
-      id: 'sensor_poller',
-      name: 'Sensor Poller',
-      description:
-          'Lee temperatura y humedad de un ESP32 y publica el promedio.',
-      status: RunStatus.idle,
-      baseRam: 31,
-      env: {'ESP32_HOST': 'esp32-patio.local', 'MQTT_TOKEN': 'sk-live-91ab'},
-      permissions: ['mqtt', 'kv_storage'],
-    ),
-    HubScript(
-      id: 'scraper_precios',
-      name: 'Scraper Precios',
-      description:
-          'Descarga listas de precios de proveedores y detecta cambios.',
-      status: RunStatus.crashed,
-      retries: 3,
-      baseRam: 58,
-      env: {
-        'PROVIDER_URL': 'https://proveedor.example',
-        'API_KEY': 'abc123secret',
-      },
-      permissions: ['kv_storage', 'notifications'],
-    ),
-  ];
+  final scripts = _usesNativeAndroidBackend()
+      ? <HubScript>[]
+      : <HubScript>[
+          HubScript(
+            id: 'heartbeat',
+            name: 'Heartbeat',
+            description: 'Script de prueba: cuenta latidos, guarda el contador en KV y emite logs en los 4 niveles.',
+            status: RunStatus.running,
+            baseRam: 24,
+            env: {'INTERVAL_SEC': '1', 'LOG_LEVEL': 'INFO'},
+            permissions: ['kv_storage'],
+          ),
+          HubScript(
+            id: 'sensor_poller',
+            name: 'Sensor Poller',
+            description:
+                'Lee temperatura y humedad de un ESP32 y publica el promedio.',
+            status: RunStatus.idle,
+            baseRam: 31,
+            env: {'ESP32_HOST': 'esp32-patio.local', 'MQTT_TOKEN': 'sk-live-91ab'},
+            permissions: ['mqtt', 'kv_storage'],
+          ),
+          HubScript(
+            id: 'scraper_precios',
+            name: 'Scraper Precios',
+            description:
+                'Descarga listas de precios de proveedores y detecta cambios.',
+            status: RunStatus.crashed,
+            retries: 3,
+            baseRam: 58,
+            env: {
+              'PROVIDER_URL': 'https://proveedor.example',
+              'API_KEY': 'abc123secret',
+            },
+            permissions: ['kv_storage', 'notifications'],
+          ),
+        ];
 
   final packages = _usesNativeAndroidBackend()
       ? <StorePackage>[]
@@ -337,8 +338,8 @@ class HubState extends ChangeNotifier {
     s.uptime = Duration.zero;
     s.retries = 0;
     s.ramMb = s.baseRam * 0.6;
-    if (_useNativeBackend && s.id == 'heartbeat') {
-      unawaited(_startRealHeartbeat(s));
+    if (_useNativeBackend) {
+      unawaited(_startRealScript(s));
     } else {
       _log(s, 'INFO', 'Proceso iniciado (pid ${1000 + _rnd.nextInt(8999)})');
     }
@@ -347,8 +348,8 @@ class HubState extends ChangeNotifier {
 
   void stop(HubScript s) {
     if (s.status != RunStatus.running) return;
-    if (_useNativeBackend && s.id == 'heartbeat') {
-      unawaited(_stopRealHeartbeat(s));
+    if (_useNativeBackend) {
+      unawaited(_stopRealScript(s));
       return;
     }
     s.status = RunStatus.idle;
@@ -358,9 +359,9 @@ class HubState extends ChangeNotifier {
   }
 
   void restart(HubScript s) {
-    if (_useNativeBackend && s.id == 'heartbeat') {
+    if (_useNativeBackend) {
       s.restarts++;
-      unawaited(_restartRealHeartbeat(s));
+      unawaited(_restartRealScript(s));
       return;
     }
     stop(s);
@@ -370,8 +371,8 @@ class HubState extends ChangeNotifier {
 
   void killAll() {
     for (final s in scripts.where((s) => s.status == RunStatus.running)) {
-      if (_useNativeBackend && s.id == 'heartbeat') {
-        unawaited(_stopRealHeartbeat(s));
+      if (_useNativeBackend) {
+        unawaited(_stopRealScript(s));
         continue;
       }
       s.status = RunStatus.idle;
@@ -427,9 +428,83 @@ class HubState extends ChangeNotifier {
       packages
         ..clear()
         ..addAll(refreshed);
+      _syncInstalledScripts(catalog);
       notifyListeners();
     } catch (error) {
       debugPrint('No se pudo cargar el catálogo nativo: $error');
+    }
+  }
+
+  Future<void> _bootstrapNativeModules() async {
+    await refreshStoreCatalog();
+    await refreshInstalledApps();
+    await refreshScriptProcesses();
+  }
+
+  void _syncInstalledScripts(List<HubCatalogPackage> catalog) {
+    final installed = catalog
+        .where(
+          (item) =>
+              item.type.toLowerCase() == 'script' && item.installedVersion != null,
+        )
+        .toList(growable: false);
+    final previousById = {for (final script in scripts) script.id: script};
+    final synced = <HubScript>[
+      for (final item in installed)
+        _scriptFromCatalog(item, previousById[item.id]),
+    ];
+    scripts
+      ..clear()
+      ..addAll(synced);
+    final installedIds = installed.map((item) => item.id).toSet();
+    _scriptPids.removeWhere((id, _) => !installedIds.contains(id));
+    _scriptStartedAt.removeWhere((id, _) => !installedIds.contains(id));
+  }
+
+  HubScript _scriptFromCatalog(HubCatalogPackage item, HubScript? previous) {
+    if (previous == null) {
+      return HubScript(
+        id: item.id,
+        name: item.name,
+        description: item.description,
+        status: RunStatus.idle,
+        baseRam: 24,
+        env: const {},
+        permissions: const [],
+      );
+    }
+    return previous;
+  }
+
+  Future<void> refreshScriptProcesses() async {
+    if (!_useNativeBackend) return;
+    try {
+      final processes = await HubChannel.instance.listProcesses();
+      final runningByModule = <String, HubProcessInfo>{
+        for (final process in processes.where(
+          (process) => process.kind == 'SCRIPT' && process.state == 'RUNNING',
+        ))
+          process.moduleId: process,
+      };
+      var changed = false;
+      for (final script in scripts) {
+        final process = runningByModule[script.id];
+        if (process == null) continue;
+        _scriptPids[script.id] = process.pid;
+        final startedAt = process.startedAt > 0
+            ? DateTime.fromMillisecondsSinceEpoch(process.startedAt)
+            : DateTime.now().subtract(Duration(milliseconds: process.uptimeMs));
+        _scriptStartedAt[script.id] = startedAt;
+        script.uptime = DateTime.now().difference(startedAt);
+        if (script.status != RunStatus.running) {
+          script.status = RunStatus.running;
+          script.ramMb = script.baseRam * 0.6;
+          changed = true;
+        }
+      }
+      if (changed) notifyListeners();
+    } catch (error) {
+      debugPrint('No se pudieron conciliar los procesos de scripts: $error');
     }
   }
 
@@ -568,12 +643,12 @@ class HubState extends ChangeNotifier {
     }
   }
 
-  Future<void> _startRealHeartbeat(HubScript s) async {
+  Future<void> _startRealScript(HubScript s) async {
     try {
-      _heartbeatPid = null;
-      _heartbeatStartedAt = null;
+      _scriptPids.remove(s.id);
+      _scriptStartedAt.remove(s.id);
       final pid = await HubChannel.instance.startScript(s.id);
-      _heartbeatPid = pid;
+      _scriptPids[s.id] = pid;
       var startedAt = DateTime.now();
       final processes = await HubChannel.instance.listProcesses();
       for (final process in processes) {
@@ -581,7 +656,7 @@ class HubState extends ChangeNotifier {
           startedAt = DateTime.fromMillisecondsSinceEpoch(process.startedAt);
         }
       }
-      _heartbeatStartedAt = startedAt;
+      _scriptStartedAt[s.id] = startedAt;
       s.uptime = DateTime.now().difference(startedAt);
     } catch (error) {
       s.status = RunStatus.crashed;
@@ -591,8 +666,24 @@ class HubState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _stopRealHeartbeat(HubScript s) async {
-    final pid = _heartbeatPid;
+  Future<void> _stopRealScript(HubScript s) async {
+    var pid = _scriptPids[s.id];
+    if (pid == null) {
+      try {
+        final processes = await HubChannel.instance.listProcesses();
+        for (final process in processes) {
+          if (process.moduleId == s.id &&
+              process.kind == 'SCRIPT' &&
+              process.state == 'RUNNING') {
+            pid = process.pid;
+            _scriptPids[s.id] = pid;
+            break;
+          }
+        }
+      } catch (error) {
+        _log(s, 'ERROR', 'No se pudo localizar el proceso nativo: $error');
+      }
+    }
     if (pid == null) {
       s.status = RunStatus.idle;
       s.ramMb = 0;
@@ -610,9 +701,9 @@ class HubState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _restartRealHeartbeat(HubScript s) async {
+  Future<void> _restartRealScript(HubScript s) async {
     if (s.status == RunStatus.running) {
-      await _stopRealHeartbeat(s);
+      await _stopRealScript(s);
       final deadline = DateTime.now().add(const Duration(seconds: 5));
       while (s.status == RunStatus.running &&
           DateTime.now().isBefore(deadline)) {
@@ -632,7 +723,7 @@ class HubState extends ChangeNotifier {
     s.uptime = Duration.zero;
     s.ramMb = s.baseRam * 0.6;
     notifyListeners();
-    await _startRealHeartbeat(s);
+    await _startRealScript(s);
   }
 
   void _onCoreEvent(HubEvent event) {
@@ -641,14 +732,22 @@ class HubState extends ChangeNotifier {
       unawaited(refreshInstalledApps());
       return;
     }
-    _onHeartbeatEvent(event);
+    _onScriptEvent(event);
   }
 
-  void _onHeartbeatEvent(HubEvent event) {
-    if (!_useNativeBackend || event.moduleId != 'heartbeat') return;
-    final knownPid = _heartbeatPid;
+  void _onScriptEvent(HubEvent event) {
+    if (!_useNativeBackend) return;
+    HubScript? script;
+    for (final item in scripts) {
+      if (item.id == event.moduleId) {
+        script = item;
+        break;
+      }
+    }
+    final s = script;
+    if (s == null) return;
+    final knownPid = _scriptPids[event.moduleId];
     if (knownPid != null && event.pid != knownPid) return;
-    final s = scripts.firstWhere((script) => script.id == 'heartbeat');
 
     if (event.type == 'log') {
       _log(s, event.level ?? 'INFO', event.msg ?? '');
@@ -660,15 +759,19 @@ class HubState extends ChangeNotifier {
     switch (event.state) {
       case 'RUNNING':
         s.status = RunStatus.running;
-        _heartbeatPid ??= event.pid;
-        _heartbeatStartedAt ??= DateTime.now();
+        _scriptPids[event.moduleId] = event.pid;
+        _scriptStartedAt[event.moduleId] ??= DateTime.now();
       case 'STOPPED':
       case 'IDLE':
         s.status = RunStatus.idle;
         s.ramMb = 0;
+        _scriptPids.remove(event.moduleId);
+        _scriptStartedAt.remove(event.moduleId);
       case 'CRASHED':
         s.status = RunStatus.crashed;
         s.ramMb = 0;
+        _scriptPids.remove(event.moduleId);
+        _scriptStartedAt.remove(event.moduleId);
     }
     notifyListeners();
   }
@@ -698,8 +801,8 @@ class HubState extends ChangeNotifier {
       if (s.ramHistory.length > 40) {
         s.ramHistory.removeAt(0);
       }
-      if (_useNativeBackend && s.id == 'heartbeat') {
-        final startedAt = _heartbeatStartedAt;
+      if (_useNativeBackend) {
+        final startedAt = _scriptStartedAt[s.id];
         if (startedAt != null) {
           s.uptime = DateTime.now().difference(startedAt);
         }
