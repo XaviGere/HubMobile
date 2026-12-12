@@ -17,8 +17,8 @@
       "id": "mapa_comercios",
       "name": "Mapa Comercios",
       "preinstall": true,
-      "sha256": "6598e1ab685d3fb1e48c97752df4ef938424cff72e8299d42732fbb1d41c66e0",
-      "size_bytes": 66155,
+      "sha256": "abe04db94b393117a6665c33286d4a7d52eb189d50bbdd45ade79817f82fecca",
+      "size_bytes": 66171,
       "type": "app",
       "version": "0.1.0"
     },

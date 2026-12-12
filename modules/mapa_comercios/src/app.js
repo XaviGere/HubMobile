@@ -210,6 +210,9 @@
         throw new Error('Overpass respondió ' + response.status);
       }
       var data = await response.json();
+      if (data && data.error) {
+        throw new Error(String(data.error));
+      }
       suggestions = parseOverpassElements(data && data.elements);
       renderSuggestions();
       toast(suggestions.length === 0
