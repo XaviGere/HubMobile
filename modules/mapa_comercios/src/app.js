@@ -27,14 +27,19 @@
   var OVERPASS_CACHE_TTL_MS = 10 * 60 * 1000;
   var INDEX_KEY = 'index';
   var VIEW_KEY = 'view';
+  var LISTS_KEY = 'lists';
+  var ACTIVE_LIST_KEY = 'active_list';
   var PROSPECT_PREFIX = 'p:';
 
   var dom = {};
   var map = null;
+  var canvasRenderer = null;
   var prospectLayer = null;
   var suggestionLayer = null;
   var userMarker = null;
   var prospects = new Map();
+  var lists = [];
+  var activeListId = null;
   var suggestions = [];
   var stateFilter = null;
   var searchText = '';
@@ -52,7 +57,7 @@
     var savedView = null;
     try {
       savedView = normalizeView(await kvGet(VIEW_KEY));
-      await loadProspects();
+      await loadData();
     } catch (error) {
       console.error(error);
       toast('No se pudieron cargar los datos locales; la app seguirá disponible');
@@ -72,10 +77,14 @@
     dom.btnSearchHere = document.getElementById('btnSearchHere');
     dom.btnToggleList = document.getElementById('btnToggleList');
     dom.btnExport = document.getElementById('btnExport');
+    dom.btnClearSuggestions = document.getElementById('btnClearSuggestions');
     dom.filterBar = document.getElementById('filterBar');
     dom.listPanel = document.getElementById('listPanel');
     dom.btnCloseList = document.getElementById('btnCloseList');
     dom.listSummary = document.getElementById('listSummary');
+    dom.listsChips = document.getElementById('listsChips');
+    dom.btnNewList = document.getElementById('btnNewList');
+    dom.btnManageLists = document.getElementById('btnManageLists');
     dom.searchInput = document.getElementById('searchInput');
     dom.prospectList = document.getElementById('prospectList');
     dom.sheetBackdrop = document.getElementById('sheetBackdrop');
@@ -90,7 +99,10 @@
     dom.btnSearchHere.addEventListener('click', searchBusinessesHere);
     dom.btnToggleList.addEventListener('click', toggleList);
     dom.btnCloseList.addEventListener('click', closeList);
-    dom.btnExport.addEventListener('click', exportProspects);
+    dom.btnExport.addEventListener('click', openExportSheet);
+    dom.btnClearSuggestions.addEventListener('click', clearSuggestions);
+    dom.btnNewList.addEventListener('click', openNewListSheet);
+    dom.btnManageLists.addEventListener('click', openManageListsSheet);
     dom.searchInput.addEventListener('input', function () {
       searchText = dom.searchInput.value.trim();
       renderList();
@@ -114,10 +126,14 @@
   function initMap(savedView) {
     var center = savedView || DEFAULT_CENTER;
     map = L.map(dom.map, {
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: true,
-      maxZoom: 19
+      maxZoom: 19,
+      preferCanvas: true
     }).setView([center.lat, center.lng], center.zoom);
+
+    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    canvasRenderer = L.canvas({ padding: 0.5 });
 
     var tiles = L.tileLayer(TILE_URL, {
       maxZoom: 19,
@@ -221,6 +237,18 @@
       dom.btnSearchHere.disabled = false;
       dom.btnSearchHere.textContent = originalText;
     }
+  }
+
+  function clearSuggestions() {
+    suggestions = [];
+    if (suggestionLayer) suggestionLayer.clearLayers();
+    updateClearSuggestionsButton();
+    toast('Sugeridos quitados del mapa');
+  }
+
+  function updateClearSuggestionsButton() {
+    if (!dom.btnClearSuggestions) return;
+    dom.btnClearSuggestions.classList.toggle('hidden', suggestions.length === 0);
   }
 
   function overpassCacheKey(bounds) {
@@ -441,13 +469,14 @@
     if (!suggestionLayer) return;
     suggestionLayer.clearLayers();
     suggestions.forEach(function (suggestion, index) {
-      var marker = L.marker([suggestion.lat, suggestion.lng], {
-        icon: L.divIcon({
-          className: 'suggested-marker-wrap',
-          html: '<span class="suggested-marker"></span>',
-          iconSize: [11, 11],
-          iconAnchor: [6, 6]
-        }),
+      var marker = L.circleMarker([suggestion.lat, suggestion.lng], {
+        renderer: canvasRenderer,
+        radius: 6,
+        color: 'rgba(255, 255, 255, 0.8)',
+        weight: 2,
+        opacity: 0.9,
+        fillColor: '#64748B',
+        fillOpacity: 0.88,
         title: suggestion.nombre
       });
       marker.on('click', function () {
@@ -455,6 +484,7 @@
       });
       marker.addTo(suggestionLayer);
     });
+    updateClearSuggestionsButton();
   }
 
   function openSuggestionSheet(index) {
@@ -486,7 +516,7 @@
     var lat = Number(prefill.lat);
     var lng = Number(prefill.lng);
     var body =
-      sheetHeader('Nuevo comercio', 'Completá los datos del prospecto') +
+      sheetHeader('Nuevo comercio', 'Se agrega a la lista "' + activeListName() + '"') +
       '<div class="info-grid"><div><strong>Coordenadas:</strong> ' + lat.toFixed(6) + ', ' + lng.toFixed(6) + '</div></div>' +
       '<div class="form-grid">' +
       formInput('formNombre', 'Nombre *', prefill.nombre || '', 'text', 'Nombre del comercio') +
@@ -536,12 +566,13 @@
           fechaUltimoCambio: now,
           lat: lat,
           lng: lng,
+          list_id: activeListId,
           origen: prefill.origen || { tipo: 'manual' }
         };
         await persistProspect(prospect);
         renderAll();
-        toast('Prospecto guardado');
-        openProspectSheet(prospect.id);
+        closeSheet();
+        toast('Agregado a ' + activeListName());
       } catch (error) {
         console.error(error);
         toast('No se pudo guardar el prospecto');
@@ -578,6 +609,7 @@
       '<div class="info-grid">' +
       '<div><strong>Estado actual:</strong> <span style="color:' + estado.color + '">' + escapeHtml(estado.label) + '</span></div>' +
       '<div><strong>Alta:</strong> ' + escapeHtml(formatDate(prospect.fechaAlta)) + '</div>' +
+      '<div><strong>Lista:</strong> ' + escapeHtml(listName(prospect.list_id)) + '</div>' +
       '<div><strong>Origen:</strong> ' + escapeHtml(originLabel(prospect.origen)) + '</div>' +
       '</div>' +
       '<h2 class="section-title">Estado</h2>' +
@@ -719,12 +751,19 @@
   function renderAll() {
     renderFilterBar();
     renderMarkers();
+    renderListsBar();
     renderList();
+  }
+
+  function activeProspects() {
+    return Array.from(prospects.values()).filter(function (prospect) {
+      return prospect.list_id === activeListId;
+    });
   }
 
   function renderFilterBar() {
     var counts = countByState();
-    var total = prospects.size;
+    var total = activeProspects().length;
     var chips = ['<button class="chip-button' + (stateFilter === null ? ' active' : '') + '" type="button" data-state="">Todos · ' + total + '</button>'];
     ESTADOS.forEach(function (estado) {
       var active = stateFilter === estado.id;
@@ -748,16 +787,17 @@
   function renderMarkers() {
     if (!prospectLayer) return;
     prospectLayer.clearLayers();
-    prospects.forEach(function (prospect) {
+    activeProspects().forEach(function (prospect) {
       if (stateFilter && prospect.estado !== stateFilter) return;
       var estado = ESTADO_POR_ID[validState(prospect.estado)];
-      var marker = L.marker([prospect.lat, prospect.lng], {
-        icon: L.divIcon({
-          className: 'prospect-marker-wrap',
-          html: '<span class="prospect-marker" style="background:' + estado.color + '"></span>',
-          iconSize: [18, 18],
-          iconAnchor: [9, 9]
-        }),
+      var marker = L.circleMarker([prospect.lat, prospect.lng], {
+        renderer: canvasRenderer,
+        radius: 9,
+        color: 'rgba(255, 255, 255, 0.94)',
+        weight: 3,
+        opacity: 0.95,
+        fillColor: estado.color,
+        fillOpacity: 1,
         title: prospect.nombre
       });
       marker.on('click', function () {
@@ -767,10 +807,174 @@
     });
   }
 
+  function renderListsBar() {
+    if (!dom.listsChips) return;
+    dom.listsChips.innerHTML = lists.map(function (list) {
+      var count = countByList(list.id);
+      var active = list.id === activeListId;
+      return '<button class="list-chip' + (active ? ' active' : '') + '" type="button" data-list="' + escapeHtml(list.id) + '">' +
+        escapeHtml(list.nombre) + ' · ' + count +
+        '</button>';
+    }).join('');
+    dom.listsChips.querySelectorAll('[data-list]').forEach(function (chip) {
+      chip.addEventListener('click', async function () {
+        var id = chip.getAttribute('data-list');
+        if (id === activeListId) return;
+        try {
+          await activateList(id);
+          toast('Lista activa: ' + listName(id));
+        } catch (error) {
+          console.error(error);
+          toast('No se pudo activar la lista');
+        }
+      });
+    });
+  }
+
+  async function activateList(id) {
+    if (!findList(id)) throw new Error('Lista inexistente');
+    activeListId = id;
+    await kvSet(ACTIVE_LIST_KEY, activeListId);
+    renderAll();
+  }
+
+  function openNewListSheet() {
+    openSheet(
+      sheetHeader('Nueva lista', 'La lista nueva queda activa') +
+      '<div class="form-grid">' +
+      formInput('newListName', 'Nombre *', '', 'text', 'Ej.: Zona norte') +
+      '</div>' +
+      '<div class="sheet-actions single"><button id="createList" class="primary-action" type="button">Crear lista</button></div>'
+    );
+    document.getElementById('createList').addEventListener('click', async function (event) {
+      var button = event.currentTarget;
+      var nombre = valueOf('newListName').trim();
+      if (!nombre) {
+        toast('El nombre es obligatorio');
+        return;
+      }
+      button.disabled = true;
+      try {
+        var list = { id: newProspectId('l'), nombre: nombre, creada: nowIso() };
+        lists.push(list);
+        activeListId = list.id;
+        await persistLists();
+        closeSheet();
+        renderAll();
+        toast('Lista "' + nombre + '" creada y activada');
+      } catch (error) {
+        console.error(error);
+        toast('No se pudo crear la lista');
+        button.disabled = false;
+      }
+    });
+  }
+
+  function openManageListsSheet() {
+    var rows = lists.map(function (list) {
+      var count = countByList(list.id);
+      var active = list.id === activeListId;
+      return '<div class="list-manage-row">' +
+        '<div class="list-manage-info"><strong>' + escapeHtml(list.nombre) + '</strong>' +
+        '<small>' + count + (count === 1 ? ' prospecto' : ' prospectos') + (active ? ' · activa' : '') + '</small></div>' +
+        '<button class="secondary-action list-manage-btn" type="button" data-rename="' + escapeHtml(list.id) + '">Renombrar</button>' +
+        '<button class="danger-action list-manage-btn" type="button" data-delete-list="' + escapeHtml(list.id) + '">Borrar</button>' +
+        '</div>';
+    }).join('');
+    openSheet(
+      sheetHeader('Administrar listas', 'Renombrar o borrar listas de prospectos') +
+      '<div class="list-manage">' + rows + '</div>'
+    );
+
+    dom.bottomSheet.querySelectorAll('[data-rename]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        openRenameListSheet(button.getAttribute('data-rename'));
+      });
+    });
+    dom.bottomSheet.querySelectorAll('[data-delete-list]').forEach(function (button) {
+      button.addEventListener('click', async function () {
+        var id = button.getAttribute('data-delete-list');
+        var list = findList(id);
+        if (!list) return;
+        if (lists.length <= 1) {
+          toast('No podés borrar la única lista');
+          return;
+        }
+        var count = countByList(id);
+        var confirmed = window.confirm(
+          '¿Borrar la lista "' + list.nombre + '"? Se borrarán también sus ' + count +
+          (count === 1 ? ' prospecto' : ' prospectos') + '. Esta acción no se puede deshacer.'
+        );
+        if (!confirmed) return;
+        button.disabled = true;
+        try {
+          await deleteList(id);
+          renderAll();
+          toast('Lista "' + list.nombre + '" borrada');
+          openManageListsSheet();
+        } catch (error) {
+          console.error(error);
+          toast('No se pudo borrar la lista');
+          button.disabled = false;
+        }
+      });
+    });
+  }
+
+  function openRenameListSheet(id) {
+    var list = findList(id);
+    if (!list) return;
+    openSheet(
+      sheetHeader('Renombrar lista', escapeHtml(list.nombre)) +
+      '<div class="form-grid">' +
+      formInput('renameListName', 'Nombre *', list.nombre, 'text', 'Nombre de la lista') +
+      '</div>' +
+      '<div class="sheet-actions single"><button id="confirmRenameList" class="primary-action" type="button">Guardar nombre</button></div>'
+    );
+    document.getElementById('confirmRenameList').addEventListener('click', async function (event) {
+      var button = event.currentTarget;
+      var nombre = valueOf('renameListName').trim();
+      if (!nombre) {
+        toast('El nombre es obligatorio');
+        return;
+      }
+      button.disabled = true;
+      try {
+        list.nombre = nombre;
+        await persistLists();
+        renderAll();
+        toast('Lista renombrada');
+        openManageListsSheet();
+      } catch (error) {
+        console.error(error);
+        toast('No se pudo renombrar la lista');
+        button.disabled = false;
+      }
+    });
+  }
+
+  async function deleteList(id) {
+    var doomed = [];
+    prospects.forEach(function (prospect) {
+      if (prospect.list_id === id) doomed.push(prospect.id);
+    });
+    for (var i = 0; i < doomed.length; i += 1) {
+      prospects.delete(doomed[i]);
+      await kvDelete(PROSPECT_PREFIX + doomed[i]);
+    }
+    lists = lists.filter(function (list) { return list.id !== id; });
+    if (activeListId === id) {
+      activeListId = lists.length ? lists[0].id : null;
+    }
+    await persistLists();
+    await saveIndex();
+  }
+
   function renderList() {
     if (!dom.prospectList) return;
     var rows = filteredProspects();
-    dom.listSummary.textContent = prospects.size + (prospects.size === 1 ? ' comercio' : ' comercios');
+    var total = activeProspects().length;
+    dom.listSummary.textContent = total + (total === 1 ? ' comercio' : ' comercios') + ' en "' + activeListName() + '"';
     if (!rows.length) {
       dom.prospectList.innerHTML = '<div class="empty-state">No hay prospectos para este filtro</div>';
       return;
@@ -798,7 +1002,7 @@
 
   function filteredProspects() {
     var query = normalizeText(searchText);
-    return Array.from(prospects.values())
+    return activeProspects()
       .filter(function (prospect) {
         if (stateFilter && prospect.estado !== stateFilter) return false;
         if (!query) return true;
@@ -818,18 +1022,29 @@
 
   function countByState() {
     var counts = {};
-    prospects.forEach(function (prospect) {
+    activeProspects().forEach(function (prospect) {
       var estado = validState(prospect.estado);
       counts[estado] = (counts[estado] || 0) + 1;
     });
     return counts;
   }
 
+  function countByList(listId) {
+    var count = 0;
+    prospects.forEach(function (prospect) {
+      if (prospect.list_id === listId) count += 1;
+    });
+    return count;
+  }
+
   function toggleList() {
     var willOpen = dom.listPanel.classList.contains('hidden');
     dom.listPanel.classList.toggle('hidden', !willOpen);
     dom.btnToggleList.setAttribute('aria-expanded', String(willOpen));
-    if (willOpen) renderList();
+    if (willOpen) {
+      renderListsBar();
+      renderList();
+    }
   }
 
   function closeList() {
@@ -837,25 +1052,78 @@
     dom.btnToggleList.setAttribute('aria-expanded', 'false');
   }
 
-  async function exportProspects() {
-    var ordered = Array.from(prospects.values()).sort(function (a, b) {
+  function openExportSheet() {
+    var total = activeProspects().length;
+    openSheet(
+      sheetHeader('Exportar e importar', 'Lista activa: "' + activeListName() + '" · ' + total + (total === 1 ? ' prospecto' : ' prospectos')) +
+      '<div class="export-options">' +
+      '<button id="exportCsv" class="secondary-action" type="button">Exportar CSV (Excel)</button>' +
+      '<button id="exportJson" class="secondary-action" type="button">Exportar JSON (respaldo)</button>' +
+      '<button id="importJson" class="secondary-action" type="button">Importar JSON</button>' +
+      '</div>'
+    );
+    document.getElementById('exportCsv').addEventListener('click', exportCsv);
+    document.getElementById('exportJson').addEventListener('click', exportJson);
+    document.getElementById('importJson').addEventListener('click', openImportSheet);
+  }
+
+  function exportRows() {
+    return activeProspects().sort(function (a, b) {
       return a.nombre.localeCompare(b.nombre, 'es');
     });
+  }
+
+  async function exportCsv() {
+    var headers = ['nombre', 'rubro', 'dirección', 'teléfono', 'contacto', 'estado', 'lat', 'lng', 'última nota', 'fecha último cambio'];
+    var lines = [headers.map(csvEscape).join(',')];
+    exportRows().forEach(function (prospect) {
+      var notes = Array.isArray(prospect.notas) ? prospect.notas : [];
+      var lastNote = notes.length ? notes[notes.length - 1].texto : '';
+      lines.push([
+        prospect.nombre,
+        prospect.rubro || '',
+        prospect.direccion || '',
+        prospect.telefono || '',
+        prospect.contacto || '',
+        stateLabel(prospect.estado),
+        String(prospect.lat),
+        String(prospect.lng),
+        lastNote,
+        formatDate(prospect.fechaUltimoCambio)
+      ].map(csvEscape).join(','));
+    });
+    var csv = '\uFEFF' + lines.join('\r\n');
+    await copyText(csv, 'CSV copiado al portapapeles', 'Copiá manualmente este CSV');
+  }
+
+  async function exportJson() {
+    var list = findList(activeListId);
     var payload = {
+      formato: 'mapa_comercios_backup',
+      version: 1,
       exportadoEn: nowIso(),
-      prospectos: ordered
+      lista: {
+        id: activeListId,
+        nombre: list ? list.nombre : 'Sin nombre'
+      },
+      prospectos: exportRows()
     };
     var json = JSON.stringify(payload, null, 2);
+    await copyText(json, 'JSON copiado al portapapeles', 'Copiá manualmente este JSON');
+  }
+
+  async function copyText(text, successMessage, fallbackTitle) {
     try {
       if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
         throw new Error('clipboard unavailable');
       }
-      await navigator.clipboard.writeText(json);
-      toast('JSON copiado al portapapeles');
+      await navigator.clipboard.writeText(text);
+      closeSheet();
+      toast(successMessage);
     } catch (error) {
       openSheet(
-        sheetHeader('Exportar prospectos', 'Copiá manualmente este JSON') +
-        '<textarea class="export-textarea" readonly>' + escapeHtml(json) + '</textarea>' +
+        sheetHeader('Exportar prospectos', fallbackTitle) +
+        '<textarea class="export-textarea" readonly>' + escapeHtml(text) + '</textarea>' +
         '<div class="sheet-actions single"><button id="selectExport" class="primary-action" type="button">Seleccionar texto</button></div>'
       );
       document.getElementById('selectExport').addEventListener('click', function () {
@@ -866,8 +1134,119 @@
     }
   }
 
-  async function loadProspects() {
+  function openImportSheet() {
+    openSheet(
+      sheetHeader('Importar JSON', 'Pegá un respaldo exportado; se crea como lista nueva') +
+      '<textarea id="importText" class="export-textarea" placeholder="Pegá aquí el JSON de respaldo"></textarea>' +
+      '<div class="sheet-actions single"><button id="confirmImport" class="primary-action" type="button">Importar como lista nueva</button></div>'
+    );
+    document.getElementById('confirmImport').addEventListener('click', async function (event) {
+      var button = event.currentTarget;
+      var text = valueOf('importText').trim();
+      if (!text) {
+        toast('Pegá primero el JSON de respaldo');
+        return;
+      }
+      button.disabled = true;
+      try {
+        var result = await importBackup(text);
+        closeSheet();
+        var message = 'Importados ' + result.imported + (result.imported === 1 ? ' prospecto' : ' prospectos') +
+          ' en "' + result.listName + '"';
+        if (result.skipped) {
+          message += ' (' + result.skipped + ' omitidos por inválidos)';
+        }
+        toast(message, 4200);
+      } catch (error) {
+        console.error(error);
+        toast(error && error.message ? error.message : 'No se pudo importar el respaldo');
+        button.disabled = false;
+      }
+    });
+  }
+
+  async function importBackup(text) {
+    var data;
+    try {
+      data = JSON.parse(text);
+    } catch (error) {
+      throw new Error('El texto no es un JSON válido');
+    }
+    var items = null;
+    var baseName = '';
+    if (Array.isArray(data)) {
+      items = data;
+    } else if (data && typeof data === 'object' && Array.isArray(data.prospectos)) {
+      items = data.prospectos;
+      if (data.lista && typeof data.lista.nombre === 'string' && data.lista.nombre.trim()) {
+        baseName = data.lista.nombre.trim();
+      }
+    }
+    if (!items) {
+      throw new Error('El JSON no tiene la estructura de un respaldo');
+    }
+
+    var valid = [];
+    var skipped = 0;
+    items.forEach(function (item) {
+      var prospect = normalizeProspect(item);
+      if (prospect) {
+        valid.push(prospect);
+      } else {
+        skipped += 1;
+      }
+    });
+    if (!valid.length) {
+      throw new Error('Ninguna entrada del respaldo es válida');
+    }
+
+    var listName = uniqueListName(baseName ? baseName + ' (importada)' : 'Importada');
+    var list = { id: newProspectId('l'), nombre: listName, creada: nowIso() };
+    lists.push(list);
+
+    var now = nowIso();
+    for (var i = 0; i < valid.length; i += 1) {
+      var prospect = valid[i];
+      prospect.id = newProspectId();
+      prospect.list_id = list.id;
+      prospect.fechaUltimoCambio = prospect.fechaUltimoCambio || now;
+      prospects.set(prospect.id, prospect);
+      await kvSet(PROSPECT_PREFIX + prospect.id, prospect);
+    }
+    activeListId = list.id;
+    await persistLists();
+    await saveIndex();
+    renderAll();
+    return { imported: valid.length, skipped: skipped, listName: listName };
+  }
+
+  function uniqueListName(base) {
+    var taken = {};
+    lists.forEach(function (list) {
+      taken[normalizeText(list.nombre)] = true;
+    });
+    if (!taken[normalizeText(base)]) return base;
+    for (var i = 2; i < 100; i += 1) {
+      var candidate = base + ' ' + i;
+      if (!taken[normalizeText(candidate)]) return candidate;
+    }
+    return base + ' ' + Date.now().toString(36);
+  }
+
+  function csvEscape(value) {
+    var text = String(value == null ? '' : value);
+    if (/[",\r\n]/.test(text)) {
+      return '"' + text.replace(/"/g, '""') + '"';
+    }
+    return text;
+  }
+
+  async function loadData() {
     prospects.clear();
+    lists = normalizeLists(await kvGet(LISTS_KEY));
+    var storedActive = await kvGet(ACTIVE_LIST_KEY);
+    activeListId = typeof storedActive === 'string' ? storedActive : null;
+
     var index = await kvGet(INDEX_KEY);
     var keys = [];
     if (index && Array.isArray(index.ids)) {
@@ -887,10 +1266,93 @@
         console.warn('Prospecto inválido o ilegible', keys[i], error);
       }
     }
+
+    await migrateLists();
     await saveIndex();
   }
 
+  async function migrateLists() {
+    var orphans = [];
+    prospects.forEach(function (prospect) {
+      if (!prospect.list_id || !findList(prospect.list_id)) {
+        orphans.push(prospect);
+      }
+    });
+
+    if (!lists.length) {
+      lists.push({ id: newProspectId('l'), nombre: 'General', creada: nowIso() });
+    }
+
+    if (orphans.length) {
+      var general = findListByName('General');
+      if (!general) {
+        general = { id: newProspectId('l'), nombre: 'General', creada: nowIso() };
+        lists.push(general);
+      }
+      for (var i = 0; i < orphans.length; i += 1) {
+        orphans[i].list_id = general.id;
+        try {
+          await kvSet(PROSPECT_PREFIX + orphans[i].id, orphans[i]);
+        } catch (error) {
+          console.warn('No se pudo migrar el prospecto', orphans[i].id, error);
+        }
+      }
+    }
+
+    if (!findList(activeListId)) {
+      activeListId = lists[0].id;
+    }
+    await persistLists();
+  }
+
+  async function persistLists() {
+    await kvSet(LISTS_KEY, lists);
+    await kvSet(ACTIVE_LIST_KEY, activeListId);
+  }
+
+  function normalizeLists(raw) {
+    if (!Array.isArray(raw)) return [];
+    var result = [];
+    raw.forEach(function (item) {
+      if (!item || typeof item !== 'object') return;
+      if (typeof item.id !== 'string' || !item.id) return;
+      if (typeof item.nombre !== 'string' || !item.nombre.trim()) return;
+      result.push({
+        id: item.id,
+        nombre: item.nombre,
+        creada: typeof item.creada === 'string' ? item.creada : nowIso()
+      });
+    });
+    return result;
+  }
+
+  function findList(id) {
+    if (!id) return null;
+    for (var i = 0; i < lists.length; i += 1) {
+      if (lists[i].id === id) return lists[i];
+    }
+    return null;
+  }
+
+  function findListByName(nombre) {
+    var wanted = normalizeText(nombre);
+    for (var i = 0; i < lists.length; i += 1) {
+      if (normalizeText(lists[i].nombre) === wanted) return lists[i];
+    }
+    return null;
+  }
+
+  function listName(id) {
+    var list = findList(id);
+    return list ? list.nombre : 'Sin lista';
+  }
+
+  function activeListName() {
+    return listName(activeListId);
+  }
+
   async function persistProspect(prospect) {
+    if (!prospect.list_id) prospect.list_id = activeListId;
     prospects.set(prospect.id, prospect);
     await kvSet(PROSPECT_PREFIX + prospect.id, prospect);
     await saveIndex();
@@ -972,6 +1434,7 @@
       fechaUltimoCambio: typeof raw.fechaUltimoCambio === 'string' ? raw.fechaUltimoCambio : nowIso(),
       lat: lat,
       lng: lng,
+      list_id: typeof raw.list_id === 'string' && raw.list_id ? raw.list_id : null,
       origen: raw.origen && typeof raw.origen === 'object' ? raw.origen : { tipo: 'manual' }
     };
   }

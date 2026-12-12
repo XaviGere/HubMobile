@@ -15,19 +15,26 @@
     <div class="top-controls" aria-label="Acciones del mapa">
       <button id="btnLocate" class="control-button" type="button">Mi ubicación</button>
       <button id="btnSearchHere" class="control-button primary" type="button">Buscar comercios aquí</button>
-      <button id="btnToggleList" class="control-button" type="button" aria-expanded="false">Lista</button>
+      <button id="btnToggleList" class="control-button" type="button" aria-expanded="false">Listas</button>
       <button id="btnExport" class="control-button" type="button">Exportar</button>
     </div>
 
     <div id="filterBar" class="filter-bar" aria-label="Filtros por estado"></div>
 
-    <aside id="listPanel" class="list-panel hidden" aria-label="Lista de prospectos">
+    <button id="btnClearSuggestions" class="control-button clear-suggestions hidden" type="button">Quitar sugeridos</button>
+
+    <aside id="listPanel" class="list-panel hidden" aria-label="Listas de prospectos">
       <div class="list-header">
         <div>
           <h1>Prospectos</h1>
           <p id="listSummary">0 comercios</p>
         </div>
         <button id="btnCloseList" class="icon-button" type="button" aria-label="Cerrar lista">×</button>
+      </div>
+      <div class="lists-bar" aria-label="Listas">
+        <div id="listsChips" class="lists-chips"></div>
+        <button id="btnNewList" class="list-action-button" type="button" aria-label="Nueva lista">+ Nueva</button>
+        <button id="btnManageLists" class="list-action-button" type="button">Administrar</button>
       </div>
       <input id="searchInput" class="search-input" type="search" placeholder="Buscar por nombre, rubro o dirección" autocomplete="off">
       <div id="prospectList" class="prospect-list"></div>
