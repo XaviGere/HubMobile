@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0F1115">
+  <title>Mapa Comercios</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <div id="map" aria-label="Mapa de comercios"></div>
+
+    <div class="top-controls" aria-label="Acciones del mapa">
+      <button id="btnLocate" class="control-button" type="button">Mi ubicación</button>
+      <button id="btnSearchHere" class="control-button primary" type="button">Buscar comercios aquí</button>
+      <button id="btnToggleList" class="control-button" type="button" aria-expanded="false">Lista</button>
+      <button id="btnExport" class="control-button" type="button">Exportar</button>
+    </div>
+
+    <div id="filterBar" class="filter-bar" aria-label="Filtros por estado"></div>
+
+    <aside id="listPanel" class="list-panel hidden" aria-label="Lista de prospectos">
+      <div class="list-header">
+        <div>
+          <h1>Prospectos</h1>
+          <p id="listSummary">0 comercios</p>
+        </div>
+        <button id="btnCloseList" class="icon-button" type="button" aria-label="Cerrar lista">×</button>
+      </div>
+      <input id="searchInput" class="search-input" type="search" placeholder="Buscar por nombre, rubro o dirección" autocomplete="off">
+      <div id="prospectList" class="prospect-list"></div>
+    </aside>
+
+    <div id="sheetBackdrop" class="sheet-backdrop hidden"></div>
+    <section id="bottomSheet" class="bottom-sheet hidden" aria-live="polite"></section>
+    <div id="toast" class="toast hidden" role="status"></div>
+  </main>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "id": "mapa_comercios",
+  "name": "Mapa Comercios",
+  "type": "app",
+  "version": "0.1.0",
+  "description": "Prospección territorial con mapa OpenStreetMap, seguimiento de comercios y estados comerciales.",
+  "entrypoint": "src/index.html",
+  "permissions": ["kv_storage", "gps", "network"],
+  "network_hosts": ["tile.openstreetmap.org", "overpass-api.de"],
+  "background": true,
+  "preinstall": true,
+  "mcp_tools": [
+    {
+      "name": "agregar_prospecto",
+      "description": "Guarda un nuevo comercio en el mapa local",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nombre": { "type": "string" },
+          "lat": { "type": "number" },
+          "lng": { "type": "number" },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "pendiente",
+              "visitado",
+              "interesado",
+              "para_colocar",
+              "contratado",
+              "rechazado",
+              "volver_despues"
+            ]
+          }
+        },
+        "required": ["nombre", "lat", "lng"]
+      }
+    }
+  ]
+}

@@ -22,6 +22,7 @@ ICON_SIZE = 256
 
 MODULE_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,23}$")
 MCP_TOOL_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
+HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 SUPPORTED_PERMISSIONS = {
     "gps",
     "kv_storage",
@@ -29,13 +30,13 @@ SUPPORTED_PERMISSIONS = {
     "invoke_scripts",
     "notifications",
     "bus",
+    "network",
 }
 ROADMAP_PERMISSIONS = {
     "ui_automation",
     "headless_browser",
     "local_ai",
     "widgets",
-    "network",
 }
 KNOWN_PERMISSIONS = SUPPORTED_PERMISSIONS | ROADMAP_PERMISSIONS
 TEXT_EXTENSIONS = {
@@ -66,6 +67,23 @@ def _require_string(mapping, key, context):
     if not isinstance(value, str) or not value.strip():
         _error(f"{context}: '{key}' debe ser un string no vacío")
     return value
+
+
+def _valid_hostname(hostname):
+    if not hostname or len(hostname) > 253 or hostname.startswith(".") or hostname.endswith("."):
+        return False
+    if any(char.isspace() or char in "/\\?#@:" for char in hostname):
+        return False
+    labels = hostname.split(".")
+    return all(len(label) <= 63 and HOST_LABEL_RE.fullmatch(label) for label in labels)
+
+
+def _valid_network_host_pattern(pattern):
+    if not pattern or len(pattern) > 255:
+        return False
+    if pattern.startswith("*."):
+        return _valid_hostname(pattern[2:])
+    return "*" not in pattern and _valid_hostname(pattern)
 
 
 def validate_manifest(manifest, module_dir):
@@ -99,6 +117,25 @@ def validate_manifest(manifest, module_dir):
     preinstall = manifest.get("preinstall", False)
     if not isinstance(preinstall, bool):
         _error(f"{context}: preinstall debe ser booleano")
+
+    background = manifest.get("background", False)
+    if not isinstance(background, bool):
+        _error(f"{context}: background debe ser booleano")
+
+    network_hosts = manifest.get("network_hosts", [])
+    if not isinstance(network_hosts, list) or len(network_hosts) > 20:
+        _error(f"{context}: network_hosts debe ser una lista de hasta 20 hosts")
+    normalized_hosts = []
+    for index, host in enumerate(network_hosts):
+        if not isinstance(host, str):
+            _error(f"{context}: network_hosts[{index}] debe ser un string")
+        normalized = host.strip().lower()
+        if not _valid_network_host_pattern(normalized):
+            _error(f"{context}: network_hosts[{index}] no es un hostname válido")
+        if normalized not in normalized_hosts:
+            normalized_hosts.append(normalized)
+    if normalized_hosts != network_hosts:
+        manifest["network_hosts"] = normalized_hosts
 
     mcp_tools = manifest.get("mcp_tools", [])
     if not isinstance(mcp_tools, list):
