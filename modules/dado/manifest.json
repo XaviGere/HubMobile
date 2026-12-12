@@ -1,0 +1,15 @@
+{
+  "id": "dado",
+  "name": "Dado",
+  "type": "script",
+  "version": "0.1.0",
+  "description": "Script de prueba: tira un dado cada 2 segundos, guarda el total y el historial en KV y publica cada tirada en el bus interno.",
+  "entrypoint": "src/main.py",
+  "permissions": ["kv_storage"],
+  "preinstall": false,
+  "thresholds": {
+    "max_temp_c": 42.0,
+    "max_power_ratio": 2.5,
+    "max_ram_mb": 150
+  }
+}
