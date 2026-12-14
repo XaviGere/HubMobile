@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/mock_hub.dart';
 import '../../core/theme.dart';
+import '../../core/uninstall_dialog.dart';
 import '../../core/widgets.dart';
 
 /// UI-SPEC §3.4 — Catálogo modular.
@@ -151,9 +154,38 @@ class _PackageCard extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             action,
+            if (p.installed != null && !p.busy)
+              IconButton(
+                tooltip: 'Desinstalar',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _uninstallPackage(context, p),
+                icon: const Icon(Icons.delete_outline),
+              ),
           ],
         ),
       ),
     );
   }
+}
+
+void _uninstallPackage(BuildContext context, StorePackage package) {
+  final messenger = ScaffoldMessenger.of(context);
+  unawaited(
+    showUninstallPackageDialog(context, package.name).then((confirmation) async {
+      if (confirmation == null) return;
+      final removed = await hub.uninstallPackage(
+        package.id,
+        deleteData: confirmation.deleteData,
+      );
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            removed
+                ? '${package.name} desinstalado'
+                : 'No se pudo desinstalar ${package.name}',
+          ),
+        ),
+      );
+    }),
+  );
 }

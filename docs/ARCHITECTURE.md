@@ -10,7 +10,7 @@ El Hub opera bajo un esquema multiproceso para garantizar aislamiento de fallos,
      - **Watchdog de Telemetría, RAM y Temperatura** (es quien decide matar/reiniciar el worker).
      - **Cliente MQTT nativo** (Eclipse Paho / HiveMQ MQTT Client) compartido por todo el sistema.
      - **Servidor MCP embebido** (Ktor CIO HTTP/SSE) para agentes IA externos.
-   - Flutter habla con el Core mediante `MethodChannel` (comandos) y `EventChannel` (logs, telemetría, estados).
+   - Flutter habla con el Core mediante `MethodChannel` (comandos) y `EventChannel` (logs, telemetría, estados). El comando `uninstallPackage` recibe `{moduleId, deleteData?}`; `deleteData` es booleano, por defecto `false`, y cuando es `true` el Core borra también el KV aislado del módulo después de detener sus procesos y cerrar la tarea de su Mini-App si estaba abierta.
 2. **Proceso Worker (`com.modularhub.app:python_worker`) — "Sandbox de Python":**
    - Aloja únicamente el `PythonWorkerService` (servicio *bound*, sin FGS propio: hereda la prioridad del `HubCoreService` que lo enlaza con `BIND_AUTO_CREATE | BIND_IMPORTANT`).
    - Ejecuta el intérprete CPython embebido vía **Chaquopy** (ARM64) y el pool de hilos de scripts.

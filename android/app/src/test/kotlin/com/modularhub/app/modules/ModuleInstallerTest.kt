@@ -27,10 +27,29 @@ class ModuleInstallerTest {
         override fun openPackage(entry: CatalogPackage) = ByteArrayInputStream(zipBytes)
     }
 
+    private class RecordingDataCleaner : ModuleDataCleaner {
+        val clearedModuleIds = mutableListOf<String>()
+
+        override fun clearModuleData(moduleId: String) {
+            clearedModuleIds.add(moduleId)
+        }
+    }
+
+    private class RecordingFirstBootStore : FirstBootStateStore {
+        var completed = false
+
+        override fun isFirstBootCompleted(): Boolean = completed
+
+        override fun markFirstBootCompleted() {
+            completed = true
+        }
+    }
+
     private data class Fixture(
         val installer: ModuleInstaller,
         val registry: InMemoryModuleRegistry,
         val filesDir: File,
+        val dataCleaner: RecordingDataCleaner,
     )
 
     @Test
@@ -234,14 +253,66 @@ class ModuleInstallerTest {
     }
 
     @Test
-    fun `preinstall installs only when registry is empty`() {
+    fun `preinstall installs only on first boot`() {
+        val zipBytes = validZip()
+        val fixture = fixture(zipBytes)
+        val firstBoot = RecordingFirstBootStore()
+
+        val first = fixture.installer.installPreinstallsIfEmpty(firstBoot)
+        assertEquals(1, first.size)
+        assertTrue(firstBoot.completed)
+        val second = fixture.installer.installPreinstallsIfEmpty(firstBoot)
+        assertTrue(second.isEmpty())
+    }
+
+    @Test
+    fun `preinstalls do not return after uninstalling everything`() {
+        val zipBytes = validZip()
+        val fixture = fixture(zipBytes)
+        val firstBoot = RecordingFirstBootStore()
+
+        assertEquals(1, fixture.installer.installPreinstallsIfEmpty(firstBoot).size)
+        fixture.installer.uninstall("heartbeat")
+
+        assertFalse(fixture.registry.anyInstalled())
+        assertTrue(fixture.installer.installPreinstallsIfEmpty(firstBoot).isEmpty())
+    }
+
+    @Test
+    fun `existing modules mark first boot without reinstalling preinstalls`() {
+        val zipBytes = validZip()
+        val fixture = fixture(zipBytes)
+        val firstBoot = RecordingFirstBootStore()
+        fixture.registry.upsert(
+            InstalledModule(
+                id = "heartbeat",
+                type = "script",
+                version = "0.1.0",
+                sha256 = "a".repeat(64),
+                manifestJson = manifestJson(),
+                installedAt = 1L,
+            ),
+        )
+
+        val installed = fixture.installer.installPreinstallsIfEmpty(firstBoot)
+
+        assertTrue(installed.isEmpty())
+        assertTrue(firstBoot.completed)
+        assertEquals("0.1.0", fixture.registry.get("heartbeat")?.version)
+    }
+
+    @Test
+    fun `uninstall keeps module data by default and deletes it when requested`() {
         val zipBytes = validZip()
         val fixture = fixture(zipBytes)
 
-        val first = fixture.installer.installPreinstallsIfEmpty()
-        assertEquals(1, first.size)
-        val second = fixture.installer.installPreinstallsIfEmpty()
-        assertTrue(second.isEmpty())
+        fixture.installer.install("heartbeat")
+        fixture.installer.uninstall("heartbeat")
+        assertTrue(fixture.dataCleaner.clearedModuleIds.isEmpty())
+
+        fixture.installer.install("heartbeat")
+        fixture.installer.uninstall("heartbeat", deleteData = true)
+        assertEquals(listOf("heartbeat"), fixture.dataCleaner.clearedModuleIds)
     }
 
     private fun fixture(zipBytes: ByteArray, sha256: String = Hashing.sha256Hex(zipBytes)): Fixture {
@@ -258,10 +329,17 @@ class ModuleInstallerTest {
             preinstall = true,
         )
         val registry = InMemoryModuleRegistry()
+        val dataCleaner = RecordingDataCleaner()
         return Fixture(
-            ModuleInstaller(filesDir, TestCatalogSource(entry, zipBytes), registry),
+            ModuleInstaller(
+                filesDir,
+                TestCatalogSource(entry, zipBytes),
+                registry,
+                dataCleaner = dataCleaner,
+            ),
             registry,
             filesDir,
+            dataCleaner,
         )
     }
 

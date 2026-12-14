@@ -590,25 +590,38 @@ class HubState extends ChangeNotifier {
     }
   }
 
-  Future<bool> uninstallApp(MiniApp app) async {
+  Future<bool> uninstallPackage(
+    String moduleId, {
+    bool deleteData = false,
+  }) async {
     if (!_useNativeBackend) {
-      apps.removeWhere((item) => item.id == app.id);
+      for (final package in packages.where((item) => item.id == moduleId)) {
+        package.installed = null;
+      }
+      apps.removeWhere((item) => item.id == moduleId);
+      scripts.removeWhere((item) => item.id == moduleId);
       notifyListeners();
       return true;
     }
     try {
-      final removed = await HubChannel.instance.uninstallPackage(app.id);
+      final removed = await HubChannel.instance.uninstallPackage(
+        moduleId,
+        deleteData: deleteData,
+      );
       if (removed) {
-        apps.removeWhere((item) => item.id == app.id);
-        notifyListeners();
         await refreshStoreCatalog();
         await refreshInstalledApps();
+        await refreshScriptProcesses();
       }
       return removed;
     } catch (error) {
-      debugPrint('No se pudo desinstalar ${app.id}: $error');
+      debugPrint('No se pudo desinstalar $moduleId: $error');
       return false;
     }
+  }
+
+  Future<bool> uninstallApp(MiniApp app, {bool deleteData = false}) {
+    return uninstallPackage(app.id, deleteData: deleteData);
   }
 
   Future<void> install(StorePackage p) async {

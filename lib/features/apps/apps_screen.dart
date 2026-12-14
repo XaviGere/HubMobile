@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/mock_hub.dart';
 import '../../core/theme.dart';
+import '../../core/uninstall_dialog.dart';
 import '../../core/widgets.dart';
 
 /// UI-SPEC §3.1 — Launcher limpio de Mini-Apps.
@@ -227,13 +228,14 @@ void _clearAppData(BuildContext context, MiniApp app) {
 }
 
 void _uninstallApp(BuildContext context, MiniApp app) {
-  if (!hub.usesNativeBackend) {
-    _demo(context, 'Desinstalar (demo)');
-    return;
-  }
   final messenger = ScaffoldMessenger.of(context);
   unawaited(
-    hub.uninstallApp(app).then((removed) {
+    showUninstallPackageDialog(context, app.name).then((confirmation) async {
+      if (confirmation == null) return;
+      final removed = await hub.uninstallPackage(
+        app.id,
+        deleteData: confirmation.deleteData,
+      );
       if (removed && context.mounted) Navigator.of(context).pop();
       messenger.showSnackBar(
         SnackBar(

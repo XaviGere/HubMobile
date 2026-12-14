@@ -38,7 +38,7 @@ Barra de navegación inferior fija (`NavigationBar` Material 3) con **exactament
     - Consumo actual de RAM (del WebView si está activo) y almacenamiento ocupado (SQLite + archivos locales).
     - **Umbrales térmicos y de consumo propios de esta Mini-App** (override sobre el umbral global: temperatura máxima °C y límite de consumo proporcional sobre baseline).
     - Permisos concedidos (GPS, Red, MQTT, Invocar Scripts).
-    - Acciones: *Limpiar caché*, *Restablecer datos* y *Desinstalar*.
+    - Acciones: *Limpiar caché*, *Restablecer datos* y *Desinstalar*. La acción *Desinstalar* abre el diálogo común de confirmación (`¿Desinstalar <nombre>?`) con el checkbox `Borrar también los datos guardados` desmarcado por defecto y aviso de que los datos borrados no se pueden recuperar.
 
 ### 3.2. Pestaña `Scripts` (Centro de Mando y Telemetría General)
 - **Panel Superior de Telemetría General (Colapsable/Expandible):**
@@ -65,7 +65,7 @@ Header superior con flecha atrás, nombre del script y badge de estado. Debajo, 
 
 ### 3.4. Pestaña `Store` (Catálogo Modular)
 - **Filtros superiores:** Píldoras `Todos`, `Mini-Apps`, `Scripts` + indicador de estado del repositorio (`ONLINE` / `OFFLINE CACHE`).
-- **Tarjetas de paquetes:** Nombre, versión disponible vs. instalada, tipo (`APP` / `SCRIPT`), tamaño de descarga, badge `SHA256: Verificado` y botón contextual (`Instalar`, `Actualizar` o `Instalado`).
+- **Tarjetas de paquetes:** Nombre, versión disponible vs. instalada, tipo (`APP` / `SCRIPT`), tamaño de descarga, badge `SHA256: Verificado` y botón contextual (`Instalar`, `Actualizar` o `Instalado`). Las tarjetas de paquetes instalados (apps y scripts) incluyen además una acción `Desinstalar`, que usa el mismo diálogo común de confirmación con borrado opcional de datos definido en §3.1.
 
 ### 3.5. Pestaña `Perfil` (Configuración Global del Hub)
 Organizada en secciones limpias con tarjetas de ajustes:

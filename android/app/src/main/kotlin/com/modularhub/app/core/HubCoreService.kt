@@ -22,6 +22,7 @@ import com.modularhub.app.ipc.ICoreCallback
 import com.modularhub.app.ipc.IPythonWorker
 import com.modularhub.app.modules.AssetCatalogSource
 import com.modularhub.app.modules.CatalogPackageState
+import com.modularhub.app.modules.FirstBootStateStore
 import com.modularhub.app.modules.InstalledModule
 import com.modularhub.app.modules.ModuleInstaller
 import com.modularhub.app.modules.ModuleProcessController
@@ -66,6 +67,18 @@ class HubCoreService : Service() {
         )
     }
     private val moduleRegistry by lazy { SQLiteModuleRegistry(applicationContext) }
+    private val firstBootStore by lazy {
+        val preferences = applicationContext.getSharedPreferences(PREFS_CORE_STATE, MODE_PRIVATE)
+        object : FirstBootStateStore {
+            override fun isFirstBootCompleted(): Boolean {
+                return preferences.getBoolean(KEY_PREINSTALLS_DONE, false)
+            }
+
+            override fun markFirstBootCompleted() {
+                preferences.edit().putBoolean(KEY_PREINSTALLS_DONE, true).apply()
+            }
+        }
+    }
     private val installer by lazy {
         ModuleInstaller(
             filesDir = applicationContext.filesDir,
@@ -330,14 +343,14 @@ class HubCoreService : Service() {
         return installed
     }
 
-    fun uninstallPackage(moduleId: String) {
-        installer.uninstall(moduleId)
+    fun uninstallPackage(moduleId: String, deleteData: Boolean = false) {
+        installer.uninstall(moduleId, deleteData)
         CoreEventCenter.emitCatalogChanged(moduleId, "uninstalled")
     }
 
     private fun installPreinstallsIfNeeded() {
         try {
-            val installed = installer.installPreinstallsIfEmpty()
+            val installed = installer.installPreinstallsIfEmpty(firstBootStore)
             if (installed.isNotEmpty()) {
                 Log.i(TAG, "Módulos preinstalados: ${installed.joinToString(",") { it.id }}")
                 for (module in installed) {
@@ -350,12 +363,13 @@ class HubCoreService : Service() {
     }
 
     private fun stopActiveModuleProcesses(moduleId: String) {
-        val active = processTable.list().filter {
-            it.moduleId == moduleId && it.state == ProcessState.RUNNING
+        val activeScripts = processTable.list().filter {
+            it.moduleId == moduleId && it.kind == ProcessKind.SCRIPT && it.state == ProcessState.RUNNING
         }
-        for (process in active) {
+        for (process in activeScripts) {
             stopScript(process.pid)
         }
+        MiniAppActivity.closeTasksForModule(moduleId)
     }
 
     private fun startOrQueue(pending: PendingScript) {
@@ -508,5 +522,7 @@ class HubCoreService : Service() {
         private const val CHANNEL_ID = "hub_core"
         private const val NOTIFICATION_ID = 1001
         private const val INTERRUPT_AFTER_MS = 3_000L
+        private const val PREFS_CORE_STATE = "hub_core_state"
+        private const val KEY_PREINSTALLS_DONE = "preinstalls_first_boot_done"
     }
 }

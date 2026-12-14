@@ -39,6 +39,8 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -69,6 +71,7 @@ class MiniAppActivity : Activity(), ServiceConnection {
             finish()
             return
         }
+        registerLiveActivity(moduleId.orEmpty())
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.rgb(0x0F, 0x11, 0x15))
         rootLayout = root
@@ -194,6 +197,7 @@ class MiniAppActivity : Activity(), ServiceConnection {
     }
 
     override fun onDestroy() {
+        moduleId?.let { unregisterLiveActivity(it) }
         completeLocationPermissionRequest()
         val pid = sessionPid
         if (pid != null) {
@@ -495,6 +499,24 @@ class MiniAppActivity : Activity(), ServiceConnection {
         }
     }
 
+    private fun registerLiveActivity(moduleId: String) {
+        val activities = liveActivities.getOrPut(moduleId) { mutableSetOf() }
+        synchronized(activities) {
+            activities.removeAll { it.get() == null || it.get() == this }
+            activities.add(WeakReference(this))
+        }
+    }
+
+    private fun unregisterLiveActivity(moduleId: String) {
+        val activities = liveActivities[moduleId] ?: return
+        synchronized(activities) {
+            activities.removeAll { it.get() == null || it.get() == this }
+            if (activities.isEmpty()) {
+                liveActivities.remove(moduleId, activities)
+            }
+        }
+    }
+
     companion object {
         private const val TAG = "MiniAppActivity"
         private const val JS_TAG = "MiniAppJS"
@@ -631,6 +653,22 @@ class MiniAppActivity : Activity(), ServiceConnection {
   });
 })();
         """.trimIndent()
+
+        private val liveActivities = ConcurrentHashMap<String, MutableSet<WeakReference<MiniAppActivity>>>()
+
+        fun closeTasksForModule(moduleId: String) {
+            val activities = liveActivities[moduleId] ?: return
+            val snapshot = synchronized(activities) {
+                activities.mapNotNull { it.get() }
+            }
+            for (activity in snapshot) {
+                activity.runOnUiThread {
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.finishAndRemoveTask()
+                    }
+                }
+            }
+        }
 
         fun createIntent(context: Context, moduleId: String): Intent {
             return Intent(context, MiniAppActivity::class.java)

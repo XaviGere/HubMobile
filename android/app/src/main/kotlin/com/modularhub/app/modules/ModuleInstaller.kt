@@ -11,6 +11,11 @@ interface ModuleDataCleaner {
     fun clearModuleData(moduleId: String)
 }
 
+interface FirstBootStateStore {
+    fun isFirstBootCompleted(): Boolean
+    fun markFirstBootCompleted()
+}
+
 data class PreparedScript(
     val moduleId: String,
     val scriptPath: String,
@@ -92,12 +97,17 @@ class ModuleInstaller(
     }
 
     @Synchronized
-    fun installPreinstallsIfEmpty(): List<InstalledModule> {
-        if (registry.anyInstalled()) return emptyList()
+    fun installPreinstallsIfEmpty(firstBootStore: FirstBootStateStore): List<InstalledModule> {
+        if (firstBootStore.isFirstBootCompleted()) return emptyList()
+        if (registry.anyInstalled()) {
+            firstBootStore.markFirstBootCompleted()
+            return emptyList()
+        }
         val installed = mutableListOf<InstalledModule>()
         for (entry in catalogSource.loadCatalog().packages.filter { it.preinstall }) {
             installed.add(install(entry.id))
         }
+        firstBootStore.markFirstBootCompleted()
         return installed
     }
 
@@ -109,7 +119,7 @@ class ModuleInstaller(
     }
 
     @Synchronized
-    fun uninstall(moduleId: String) {
+    fun uninstall(moduleId: String, deleteData: Boolean = false) {
         ManifestValidator.validateModuleId(moduleId)
         processController?.stopModuleProcesses(moduleId)
         val target = resolveExistingModuleDir(moduleId)
@@ -117,6 +127,9 @@ class ModuleInstaller(
             throw IOException("No se pudo borrar el módulo '$moduleId'")
         }
         registry.remove(moduleId)
+        if (deleteData) {
+            dataCleaner?.clearModuleData(moduleId)
+        }
     }
 
     fun clearData(moduleId: String) {

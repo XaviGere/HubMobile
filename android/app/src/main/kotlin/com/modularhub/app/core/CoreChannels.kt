@@ -203,8 +203,9 @@ class CoreChannels(
             result.error("invalid_args", "moduleId es obligatorio", null)
             return
         }
+        val deleteData = call.argument<Boolean>("deleteData") ?: false
         runCoreIo(result, "uninstall_failed") {
-            core.uninstallPackage(moduleId)
+            core.uninstallPackage(moduleId, deleteData)
             true
         }
     }

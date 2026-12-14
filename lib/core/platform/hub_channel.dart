@@ -220,10 +220,13 @@ class HubChannel {
     return installed ?? false;
   }
 
-  Future<bool> uninstallPackage(String moduleId) async {
+  Future<bool> uninstallPackage(
+    String moduleId, {
+    bool deleteData = false,
+  }) async {
     final uninstalled = await _methodChannel.invokeMethod<bool>(
       'uninstallPackage',
-      {'moduleId': moduleId},
+      {'moduleId': moduleId, 'deleteData': deleteData},
     );
     return uninstalled ?? false;
   }
