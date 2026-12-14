@@ -59,6 +59,33 @@ object CoreEventCenter {
         emit(event)
     }
 
+    fun emitUpdateProgress(downloadedBytes: Long, totalBytes: Long) {
+        emit(
+            mapOf(
+                "type" to "hub_update",
+                "pid" to 0,
+                "moduleId" to "",
+                "state" to "downloading",
+                "downloadedBytes" to downloadedBytes,
+                "totalBytes" to totalBytes,
+                "ts" to System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    fun emitUpdateState(state: String, detail: String) {
+        emit(
+            mapOf(
+                "type" to "hub_update",
+                "pid" to 0,
+                "moduleId" to "",
+                "state" to state,
+                "detail" to detail,
+                "ts" to System.currentTimeMillis(),
+            ),
+        )
+    }
+
     private fun emit(event: Map<String, Any>) {
         val current = sink ?: return
         mainHandler.post {

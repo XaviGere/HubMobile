@@ -60,7 +60,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p build/ci-logs
-          flutter build apk --release --target-platform android-arm64,android-x64 2>&1 | tee build/ci-logs/flutter-build.log
+          flutter build apk --release --target-platform android-arm64,android-x64 --build-number=${{ github.run_number }} 2>&1 | tee build/ci-logs/flutter-build.log
 
       - name: Publish build log excerpt on failure
         if: failure()
@@ -107,3 +107,30 @@ jobs:
           else
             gh release create latest-dev "$apk_copy" --prerelease --title "latest-dev" --notes "Automated development APK"
           fi
+          export HUB_BUILD_NUMBER="${{ github.run_number }}"
+          export HUB_COMMIT_SHA="${{ github.sha }}"
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          apk = Path(os.environ["RUNNER_TEMP"]) / "modular-hub-dev.apk"
+          pubspec = Path("pubspec.yaml").read_text(encoding="utf-8")
+          match = re.search(r"^version:\s*([^\s+]+)", pubspec, re.MULTILINE)
+          if not match:
+              raise SystemExit("no se pudo leer version de pubspec.yaml")
+          payload = {
+              "build": int(os.environ["HUB_BUILD_NUMBER"]),
+              "version_name": match.group(1),
+              "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+              "size_bytes": apk.stat().st_size,
+              "commit": os.environ["HUB_COMMIT_SHA"],
+              "published_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+          }
+          output = Path(os.environ["RUNNER_TEMP"]) / "version.json"
+          output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+          gh release upload latest-dev "$RUNNER_TEMP/version.json" --clobber

@@ -92,6 +92,12 @@ class CoreChannels(
             "clearPackageData" -> withService(call, result) { core ->
                 clearPackageData(core, call, result)
             }
+            "checkHubUpdate" -> withService(call, result) { core ->
+                checkHubUpdate(core, result)
+            }
+            "downloadAndInstallHubUpdate" -> withService(call, result) { core ->
+                downloadAndInstallHubUpdate(core, result)
+            }
             "openMiniApp" -> openMiniApp(call, result)
             else -> result.notImplemented()
         }
@@ -225,6 +231,18 @@ class CoreChannels(
         runCoreIo(result, "clear_data_failed") {
             core.clearPackageData(moduleId)
             true
+        }
+    }
+
+    private fun checkHubUpdate(core: HubCoreService, result: MethodChannel.Result) {
+        runCoreIo(result, "update_check_failed") {
+            core.checkHubUpdate()
+        }
+    }
+
+    private fun downloadAndInstallHubUpdate(core: HubCoreService, result: MethodChannel.Result) {
+        runCoreIo(result, "update_install_failed") {
+            core.downloadAndInstallHubUpdate()
         }
     }
 

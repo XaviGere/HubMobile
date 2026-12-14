@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'core/mock_hub.dart';
@@ -37,31 +39,69 @@ class HubShell extends StatefulWidget {
 }
 
 class _HubShellState extends State<HubShell> {
+  static bool _updateCheckStarted = false;
+
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_updateCheckStarted) {
+      _updateCheckStarted = true;
+      unawaited(_checkHubUpdateInBackground());
+    }
+  }
+
+  Future<void> _checkHubUpdateInBackground() async {
+    final info = await hub.checkHubUpdate();
+    if (!mounted || info?.available != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Hay una versión nueva del Hub'),
+        action: SnackBarAction(
+          label: 'Ver',
+          onPressed: () => setState(() => _index = 3),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(
         index: _index,
-        children: [const AppsScreen(), ScriptsScreen(), const StoreScreen(), const ProfileScreen()],
+        children: [
+          const AppsScreen(),
+          ScriptsScreen(),
+          const StoreScreen(),
+          const ProfileScreen(),
+        ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
           NavigationDestination(
-              icon: Icon(Icons.apps_outlined), selectedIcon: Icon(Icons.apps), label: 'Apps'),
+            icon: Icon(Icons.apps_outlined),
+            selectedIcon: Icon(Icons.apps),
+            label: 'Apps',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.terminal_outlined),
-              selectedIcon: Icon(Icons.terminal),
-              label: 'Scripts'),
+            icon: Icon(Icons.terminal_outlined),
+            selectedIcon: Icon(Icons.terminal),
+            label: 'Scripts',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.storefront_outlined),
-              selectedIcon: Icon(Icons.storefront),
-              label: 'Store'),
+            icon: Icon(Icons.storefront_outlined),
+            selectedIcon: Icon(Icons.storefront),
+            label: 'Store',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Perfil'),
+            icon: Icon(Icons.person_outline),
+            selectedIcon: Icon(Icons.person),
+            label: 'Perfil',
+          ),
         ],
       ),
     );

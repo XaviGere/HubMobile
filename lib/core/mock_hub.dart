@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart'
     show debugPrint, defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 
 import 'platform/hub_channel.dart';
 
@@ -164,6 +165,65 @@ class HubState extends ChangeNotifier {
   int graceSeconds = 60;
   void touch() => notifyListeners();
 
+  // ---- Actualización del Hub ----
+  HubUpdateInfo? hubUpdate;
+  bool checkingHubUpdate = false;
+  bool downloadingHubUpdate = false;
+  int hubUpdateDownloadedBytes = 0;
+  int hubUpdateTotalBytes = 0;
+  String hubUpdateInstallState = 'idle';
+  String? hubUpdateMessage;
+
+  double? get hubUpdateProgress {
+    if (hubUpdateTotalBytes <= 0) return null;
+    return (hubUpdateDownloadedBytes / hubUpdateTotalBytes)
+        .clamp(0.0, 1.0)
+        .toDouble();
+  }
+
+  Future<HubUpdateInfo?> checkHubUpdate() async {
+    if (!_useNativeBackend || checkingHubUpdate) return hubUpdate;
+    checkingHubUpdate = true;
+    notifyListeners();
+    try {
+      final info = await HubChannel.instance.checkHubUpdate();
+      hubUpdate = info;
+      hubUpdateMessage = null;
+      return info;
+    } catch (error) {
+      hubUpdateMessage = _describePlatformError(error);
+      debugPrint('No se pudo buscar actualización del Hub: $error');
+      return null;
+    } finally {
+      checkingHubUpdate = false;
+      notifyListeners();
+    }
+  }
+
+  Future<HubUpdateResult?> downloadAndInstallHubUpdate() async {
+    if (!_useNativeBackend || downloadingHubUpdate) return null;
+    downloadingHubUpdate = true;
+    hubUpdateDownloadedBytes = 0;
+    hubUpdateTotalBytes = hubUpdate?.sizeBytes ?? 0;
+    hubUpdateInstallState = 'downloading';
+    hubUpdateMessage = null;
+    notifyListeners();
+    try {
+      final result = await HubChannel.instance.downloadAndInstallHubUpdate();
+      hubUpdateInstallState = result.status;
+      hubUpdateMessage = result.message;
+      return result;
+    } catch (error) {
+      hubUpdateInstallState = 'error';
+      hubUpdateMessage = _describePlatformError(error);
+      debugPrint('No se pudo descargar o instalar la actualización: $error');
+      return null;
+    } finally {
+      downloadingHubUpdate = false;
+      notifyListeners();
+    }
+  }
+
   bool get serviceActive =>
       scripts.any((s) => s.status == RunStatus.running) ||
       apps.any((a) => a.active);
@@ -243,7 +303,10 @@ class HubState extends ChangeNotifier {
                 'Lee temperatura y humedad de un ESP32 y publica el promedio.',
             status: RunStatus.idle,
             baseRam: 31,
-            env: {'ESP32_HOST': 'esp32-patio.local', 'MQTT_TOKEN': 'sk-live-91ab'},
+            env: {
+              'ESP32_HOST': 'esp32-patio.local',
+              'MQTT_TOKEN': 'sk-live-91ab',
+            },
             permissions: ['mqtt', 'kv_storage'],
           ),
           HubScript(
@@ -445,7 +508,8 @@ class HubState extends ChangeNotifier {
     final installed = catalog
         .where(
           (item) =>
-              item.type.toLowerCase() == 'script' && item.installedVersion != null,
+              item.type.toLowerCase() == 'script' &&
+              item.installedVersion != null,
         )
         .toList(growable: false);
     final previousById = {for (final script in scripts) script.id: script};
@@ -745,7 +809,24 @@ class HubState extends ChangeNotifier {
       unawaited(refreshInstalledApps());
       return;
     }
+    if (event.type == 'hub_update') {
+      _onHubUpdateEvent(event);
+      return;
+    }
     _onScriptEvent(event);
+  }
+
+  void _onHubUpdateEvent(HubEvent event) {
+    final state = event.state ?? '';
+    hubUpdateInstallState = state;
+    if (state == 'downloading') {
+      hubUpdateDownloadedBytes =
+          event.downloadedBytes ?? hubUpdateDownloadedBytes;
+      hubUpdateTotalBytes = event.totalBytes ?? hubUpdateTotalBytes;
+    } else if ((event.detail ?? '').isNotEmpty) {
+      hubUpdateMessage = event.detail;
+    }
+    notifyListeners();
   }
 
   void _onScriptEvent(HubEvent event) {
@@ -859,6 +940,13 @@ class HubState extends ChangeNotifier {
     unawaited(_coreEventSub?.cancel() ?? Future<void>.value());
     super.dispose();
   }
+}
+
+String _describePlatformError(Object error) {
+  if (error is PlatformException) {
+    return error.message ?? 'Error de plataforma (${error.code})';
+  }
+  return error.toString();
 }
 
 String _fakeSha(String seed) {

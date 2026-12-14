@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="Modular Hub"
@@ -50,6 +51,14 @@
             android:autoRemoveFromRecents="true"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true" />
+
+        <receiver
+            android:name=".core.HubUpdateInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.modularhub.app.action.HUB_UPDATE_INSTALL_STATUS" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".core.HubCoreService"

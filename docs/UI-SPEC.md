@@ -69,18 +69,22 @@ Header superior con flecha atrás, nombre del script y badge de estado. Debajo, 
 
 ### 3.5. Pestaña `Perfil` (Configuración Global del Hub)
 Organizada en secciones limpias con tarjetas de ajustes:
-1. **Servidor MCP (Conexión con IA):**
+1. **Actualizaciones del Hub:**
+   - Tarjeta con build instalado, botón `Buscar actualización` y, cuando exista una versión nueva, botón `Descargar e instalar (X MB)`.
+   - Durante la descarga se muestra una barra de progreso; los errores de verificación, permisos de instalación o firma se muestran como texto accionable dentro de la tarjeta.
+   - Al abrir la app se comprueba una vez en segundo plano; si hay actualización disponible aparece un `SnackBar` `Hay una versión nueva del Hub` con acción `Ver` que navega a esta pestaña.
+2. **Servidor MCP (Conexión con IA):**
    - Switch Maestro `Servidor MCP Activo` (muestra IP local y puerto, ej. `192.168.1.45:3001/mcp`).
    - Gestión de `Bearer Token` (botón copiar y botón regenerar token).
    - Switch `Puente MCP sobre MQTT` (permite que la IA opere el Hub fuera de la red local).
    - Control de permisos de IA (permitir/bloquear ejecución de scripts, lectura de KV o publicación MQTT).
-2. **Conexión MQTT Global (ESP32 / IoT):**
+3. **Conexión MQTT Global (ESP32 / IoT):**
    - Configuración de Host, Puerto, TLS, Usuario/Contraseña y Client ID persistente. Indicador de estado de conexión en vivo.
-3. **Umbrales Globales de Seguridad (Térmico, Batería y RAM):**
+4. **Umbrales Globales de Seguridad (Térmico, Batería y RAM):**
    - Techo global de RAM para `:python_worker` (MB).
    - Temperatura máxima global de batería (ej. `42 °C`) y acción automática (`Alertar`, `Reducir prioridad`, `Pausar no críticos`).
    - Umbral global de consumo energético anormal (ej. `> 2.5x consumo base` sostenido por `60s`) y botón para calibrar línea base en reposo.
    - Acceso directo a exención de optimización de batería de Android (*Doze Mode*).
-4. **Apariencia y Almacenamiento:**
+5. **Apariencia y Almacenamiento:**
    - Selector de tema (`Oscuro`, `Claro`, `Sistema`).
    - Uso total de almacenamiento por módulos y botón de limpieza de logs antiguos.

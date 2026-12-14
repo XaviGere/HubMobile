@@ -12,6 +12,8 @@ class HubEvent {
     this.msg,
     this.state,
     this.detail,
+    this.downloadedBytes,
+    this.totalBytes,
   });
 
   factory HubEvent.fromMap(Map<dynamic, dynamic> map) {
@@ -24,6 +26,8 @@ class HubEvent {
       msg: map['msg'] as String?,
       state: map['state'] as String?,
       detail: map['detail'] as String?,
+      downloadedBytes: (map['downloadedBytes'] as num?)?.toInt(),
+      totalBytes: (map['totalBytes'] as num?)?.toInt(),
     );
   }
 
@@ -35,6 +39,8 @@ class HubEvent {
   final String? msg;
   final String? state;
   final String? detail;
+  final int? downloadedBytes;
+  final int? totalBytes;
 }
 
 class HubProcessInfo {
@@ -161,6 +167,46 @@ class HubInstalledApp {
   final List<String> permissions;
 }
 
+class HubUpdateInfo {
+  const HubUpdateInfo({
+    required this.available,
+    required this.currentBuild,
+    required this.latestBuild,
+    required this.sizeBytes,
+    required this.publishedAt,
+  });
+
+  factory HubUpdateInfo.fromMap(Map<dynamic, dynamic> map) {
+    return HubUpdateInfo(
+      available: map['available'] as bool? ?? false,
+      currentBuild: (map['currentBuild'] as num?)?.toInt() ?? 0,
+      latestBuild: (map['latestBuild'] as num?)?.toInt() ?? 0,
+      sizeBytes: (map['sizeBytes'] as num?)?.toInt() ?? 0,
+      publishedAt: map['publishedAt'] as String? ?? '',
+    );
+  }
+
+  final bool available;
+  final int currentBuild;
+  final int latestBuild;
+  final int sizeBytes;
+  final String publishedAt;
+}
+
+class HubUpdateResult {
+  const HubUpdateResult({required this.status, required this.message});
+
+  factory HubUpdateResult.fromMap(Map<dynamic, dynamic> map) {
+    return HubUpdateResult(
+      status: map['status'] as String? ?? 'error',
+      message: map['message'] as String? ?? '',
+    );
+  }
+
+  final String status;
+  final String message;
+}
+
 class HubChannel {
   HubChannel._();
 
@@ -246,6 +292,26 @@ class HubChannel {
       {'moduleId': moduleId},
     );
     return cleared ?? false;
+  }
+
+  Future<HubUpdateInfo> checkHubUpdate() async {
+    final raw = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'checkHubUpdate',
+    );
+    if (raw == null) {
+      throw StateError('El core no devolvió información de actualización');
+    }
+    return HubUpdateInfo.fromMap(raw);
+  }
+
+  Future<HubUpdateResult> downloadAndInstallHubUpdate() async {
+    final raw = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'downloadAndInstallHubUpdate',
+    );
+    if (raw == null) {
+      throw StateError('El core no devolvió el resultado de la actualización');
+    }
+    return HubUpdateResult.fromMap(raw);
   }
 
   Future<bool> openMiniApp(String moduleId) async {

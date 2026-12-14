@@ -92,6 +92,7 @@ class HubCoreService : Service() {
             dataCleaner = keyValueStore,
         )
     }
+    private val hubUpdater by lazy { HubUpdater(applicationContext) }
     private val coreExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hub-core-io")
     }
@@ -170,7 +171,10 @@ class HubCoreService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        coreExecutor.execute { installPreinstallsIfNeeded() }
+        coreExecutor.execute {
+            hubUpdater.cleanCachedUpdates()
+            installPreinstallsIfNeeded()
+        }
         bindWorker()
     }
 
@@ -346,6 +350,14 @@ class HubCoreService : Service() {
     fun uninstallPackage(moduleId: String, deleteData: Boolean = false) {
         installer.uninstall(moduleId, deleteData)
         CoreEventCenter.emitCatalogChanged(moduleId, "uninstalled")
+    }
+
+    fun checkHubUpdate(): Map<String, Any?> {
+        return hubUpdater.checkForUpdate().toMap()
+    }
+
+    fun downloadAndInstallHubUpdate(): Map<String, Any?> {
+        return hubUpdater.downloadAndInstall()
     }
 
     private fun installPreinstallsIfNeeded() {

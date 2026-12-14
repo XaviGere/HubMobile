@@ -154,3 +154,15 @@ Un interruptor global en `Perfil` (`Delegar a la PC`) apaga toda la delegación;
 - **Emparejamiento explícito:** la PC se vincula una vez con el teléfono (código/QR) y ambos guardan un token; todo mensaje va autenticado (TLS + token) y la PC rechaza jobs de dispositivos no emparejados.
 - **Permisos iguales en ambos lados:** la PC aplica los mismos permisos del `manifest.json` y los umbrales de recursos; `ui_automation` y `widget.*` son exclusivos del teléfono y nunca se delegan.
 - **Logs y estado** del job remoto se ven en la Consola y Telemetría del script como si corriera local, con una etiqueta `PC`.
+
+---
+
+## 9. Actualización del Hub
+
+La app puede actualizarse desde el release fijo `latest-dev` del repositorio sin que el usuario descargue el APK manualmente:
+
+- **Contrato de versión:** el CI publica `version.json` junto al APK con `build` (versionCode entero), `version_name`, `sha256`, `size_bytes`, `commit` y `published_at`. El cliente valida esquema, rangos y URL antes de usarlo; el JSON está limitado a 64 KB y el APK a 300 MB.
+- **Descarga y verificación:** `HubUpdater` descarga el APK únicamente por HTTPS (siguiendo redirecciones sólo hacia HTTPS), calcula SHA-256 en streaming, reporta progreso por `EventChannel` (`type="hub_update"`) y descarta el archivo si el tamaño o el hash no coinciden exactamente con `version.json`.
+- **Instalación:** se usa la API `PackageInstaller` con sesión y `PendingIntent` propio (`exported=false`), no `FileProvider`. Si Android requiere permiso de orígenes desconocidos, la app abre `ACTION_MANAGE_UNKNOWN_APP_SOURCES` para este paquete y la UI explica el estado.
+- **Requisito de firma estable:** Android sólo instala la actualización si el APK nuevo conserva el mismo certificado de firma. Ante `STATUS_FAILURE_CONFLICT` o `STATUS_FAILURE_INCOMPATIBLE`, el Hub informa que el APK está firmado con otra clave y pide desinstalar una vez e instalar manualmente (exportando antes los datos).
+- **Limpieza:** los APK temporales de `cacheDir/updates` se borran al arrancar el Core; la descarga e instalación nunca corren en el hilo principal.
