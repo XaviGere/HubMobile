@@ -1,6 +1,17 @@
 {
   "packages": [
     {
+      "description": "Dado configurable y ruleta editable con modo automático, historial y eliminación.",
+      "file": "packages/azar-0.1.0.zip",
+      "id": "azar",
+      "name": "Azar",
+      "preinstall": false,
+      "sha256": "8f86238703cb285ff4ebe1c144360028275f3c0fdadc4a31f01e3dea311e46d4",
+      "size_bytes": 8881,
+      "type": "app",
+      "version": "0.1.0"
+    },
+    {
       "description": "Script de prueba: tira un dado cada 2 segundos, guarda el total y el historial en KV y publica cada tirada en el bus interno.",
       "file": "packages/dado-0.1.0.zip",
       "id": "dado",
@@ -43,17 +54,6 @@
       "size_bytes": 5596,
       "type": "app",
       "version": "0.1.1"
-    },
-    {
-      "description": "Mini-App de prueba: inicia el script Dado y muestra en vivo las tiradas con contador e histograma.",
-      "file": "packages/tablero_dado-0.1.0.zip",
-      "id": "tablero_dado",
-      "name": "Tablero Dado",
-      "preinstall": false,
-      "sha256": "1d4bff92a3740113e54217ca55e6b175173f31efee557f1198203ef9139bc01d",
-      "size_bytes": 5008,
-      "type": "app",
-      "version": "0.1.0"
     }
   ],
   "schema_version": 1

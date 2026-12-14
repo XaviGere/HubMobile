@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Azar</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero card">
+      <img class="icon" src="../icon.png" alt="">
+      <div class="hero-text">
+        <h1>Azar</h1>
+        <p>Dado configurable y ruleta editable</p>
+      </div>
+      <button id="back-menu" class="ghost back" type="button" hidden>Menú</button>
+    </header>
+
+    <section id="menu-screen" class="screen menu-screen" aria-label="Menú principal">
+      <button class="menu-option" type="button" data-mode="dice">
+        <span>Dado</span>
+        <small>Tiradas manuales o automáticas con cualquier cantidad de caras</small>
+      </button>
+      <button class="menu-option" type="button" data-mode="wheel">
+        <span>Ruleta</span>
+        <small>Opciones editables, giros automáticos y modo eliminación</small>
+      </button>
+    </section>
+
+    <section id="dice-screen" class="screen" aria-labelledby="dice-title" hidden>
+      <div class="card">
+        <h2 id="dice-title">Dado</h2>
+        <div class="config-grid">
+          <label>
+            Caras
+            <input id="dice-faces" type="number" min="2" step="1" inputmode="numeric" value="6">
+          </label>
+          <label>
+            Intervalo automático (s)
+            <input id="dice-interval" type="number" min="0.2" step="0.1" inputmode="decimal" value="1">
+          </label>
+        </div>
+        <div class="result-panel">
+          <div id="dice-result" class="dice-result mono">—</div>
+          <div id="dice-status" class="status-text">Listo para tirar</div>
+        </div>
+        <div class="button-row">
+          <button id="dice-roll" class="primary" type="button">Tirar</button>
+          <button id="dice-auto" type="button">Automático</button>
+          <button id="dice-reset" type="button">Reset</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h2>Historial</h2>
+          <span id="dice-count" class="pill mono">0 tiradas</span>
+        </div>
+        <div id="dice-history" class="chips" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section id="wheel-screen" class="screen" aria-labelledby="wheel-title" hidden>
+      <div class="card wheel-card">
+        <h2 id="wheel-title">Ruleta</h2>
+        <canvas id="wheel-canvas" width="720" height="720" aria-label="Ruleta de opciones"></canvas>
+        <div class="winner-panel">
+          <small>Ganador</small>
+          <div id="wheel-winner" class="wheel-winner mono">—</div>
+          <div id="wheel-status" class="status-text">Listo para girar</div>
+        </div>
+        <div class="config-grid">
+          <label>
+            Intervalo automático (s)
+            <input id="wheel-interval" type="number" min="0.2" step="0.1" inputmode="decimal" value="1">
+          </label>
+          <label class="switch-row">
+            <input id="elimination-mode" type="checkbox">
+            Eliminar al que sale
+          </label>
+        </div>
+        <div class="button-row">
+          <button id="wheel-spin" class="primary" type="button">Girar</button>
+          <button id="wheel-auto" type="button">Automático</button>
+          <button id="wheel-reset" type="button">Reiniciar</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Opciones</h2>
+        <form id="option-form" class="inline-form">
+          <input id="option-input" type="text" maxlength="120" placeholder="Nueva opción" autocomplete="off">
+          <button type="submit">Agregar</button>
+        </form>
+        <form id="fill-form" class="inline-form compact">
+          <input id="fill-count" type="number" min="2" step="1" inputmode="numeric" value="20">
+          <button type="submit">Rellenar con números 1..N</button>
+        </form>
+        <div id="options-list" class="options-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h2>Orden de eliminación</h2>
+          <span id="elimination-count" class="pill mono">0</span>
+        </div>
+        <div id="elimination-order" class="chips" aria-live="polite"></div>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

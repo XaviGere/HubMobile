@@ -1,0 +1,17 @@
+{
+  "id": "azar",
+  "name": "Azar",
+  "type": "app",
+  "version": "0.1.0",
+  "description": "Dado configurable y ruleta editable con modo automático, historial y eliminación.",
+  "entrypoint": "src/index.html",
+  "permissions": ["kv_storage"],
+  "preinstall": false,
+  "background": false,
+  "network_hosts": [],
+  "thresholds": {
+    "max_temp_c": 42.0,
+    "max_power_ratio": 2.5,
+    "max_ram_mb": 150
+  }
+}
