@@ -320,4 +320,24 @@ class HubChannel {
     });
     return opened ?? false;
   }
+
+  Future<bool> shutdownHub() async {
+    final accepted = await _methodChannel.invokeMethod<bool>('shutdownHub');
+    return accepted ?? false;
+  }
+
+  Future<bool> getKeepAliveEnabled() async {
+    final enabled = await _methodChannel.invokeMethod<bool>(
+      'getKeepAliveEnabled',
+    );
+    return enabled ?? false;
+  }
+
+  Future<bool> setKeepAliveEnabled(bool enabled) async {
+    final applied = await _methodChannel.invokeMethod<bool>(
+      'setKeepAliveEnabled',
+      {'enabled': enabled},
+    );
+    return applied ?? false;
+  }
 }

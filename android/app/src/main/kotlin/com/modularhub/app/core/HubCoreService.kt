@@ -3,6 +3,7 @@ package com.modularhub.app.core
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.ComponentName
 import android.content.Context
@@ -109,6 +110,14 @@ class HubCoreService : Service() {
     private var shuttingDown = false
     private val localBinder = LocalBinder()
 
+    // ---- Ciclo de vida: el Hub duerme cuando no hay motivos (ARCHITECTURE §1) ----
+    private val settings by lazy { HubSettings(applicationContext) }
+    private val lifecycleLock = Any()
+    private var foregroundActive = false
+    private var shutdownScheduled = false
+    private val backgroundAppNames = mutableMapOf<Int, String>()
+    private val idleShutdownRunnable = Runnable { performIdleShutdown() }
+
     private val coreCallback = object : ICoreCallback.Stub() {
         override fun onLog(pid: Int, level: String?, tsMillis: Long, msg: String?) {
             val moduleId = processTable.get(pid)?.moduleId.orEmpty()
@@ -130,6 +139,7 @@ class HubCoreService : Service() {
             if (parsedState == ProcessState.STOPPED || parsedState == ProcessState.CRASHED) {
                 processTable.unregister(pid)
             }
+            reevaluateLifecycle()
         }
 
         override fun syscall(pid: Int, requestJson: String?): String {
@@ -175,18 +185,40 @@ class HubCoreService : Service() {
             hubUpdater.cleanCachedUpdates()
             installPreinstallsIfNeeded()
         }
-        bindWorker()
+        // El worker NO se enlaza en frío: sólo se crea cuando hay scripts que correr.
+        reevaluateLifecycle()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SHUTDOWN_HUB) {
+            shutdownHub()
+            return START_NOT_STICKY
+        }
+        // Android exige startForeground() tras startForegroundService(); entramos
+        // en foreground siempre y la política decide si salir tras el período de gracia.
         startInForeground()
-        return START_STICKY
+        reevaluateLifecycle()
+        // Sin motivos para seguir vivo: Android no debe revivir el servicio solo.
+        return if (hasActiveReasons()) START_STICKY else START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder = localBinder
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        // Todos los clientes (UI de Flutter y Mini-Apps) se desligaron:
+        // si no hay motivos, empieza la cuenta atrás de apagado.
+        reevaluateLifecycle()
+        return false
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        reevaluateLifecycle()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         shuttingDown = true
+        mainHandler.removeCallbacks(idleShutdownRunnable)
         coreExecutor.shutdownNow()
         synchronized(workerLock) {
             worker = null
@@ -211,6 +243,7 @@ class HubCoreService : Service() {
             permissions = prepared.permissions,
         )
         startOrQueue(PendingScript(pid, prepared.moduleId, prepared.scriptPath, argsJson))
+        reevaluateLifecycle()
         return pid
     }
 
@@ -250,6 +283,12 @@ class HubCoreService : Service() {
             kind = ProcessKind.APP,
             permissions = prepared.permissions,
         )
+        if (prepared.background) {
+            synchronized(lifecycleLock) {
+                backgroundAppNames[pid] = prepared.name
+            }
+        }
+        reevaluateLifecycle()
         return MiniAppSession(
             pid = pid,
             moduleId = prepared.moduleId,
@@ -264,7 +303,11 @@ class HubCoreService : Service() {
 
     fun closeMiniAppSession(pid: Int) {
         unregisterLocationPermissionGateway(pid)
+        synchronized(lifecycleLock) {
+            backgroundAppNames.remove(pid)
+        }
         processTable.unregister(pid)
+        reevaluateLifecycle()
     }
 
     fun registerLocationPermissionGateway(pid: Int, gateway: LocationPermissionGateway) {
@@ -434,6 +477,169 @@ class HubCoreService : Service() {
         return true
     }
 
+    // ---- Política de ciclo de vida (ARCHITECTURE §1) ----
+
+    data class LifecycleReasons(
+        val runningScripts: Int,
+        val backgroundApps: List<String>,
+        val keepAlive: Boolean,
+    ) {
+        val any: Boolean
+            get() = runningScripts > 0 || backgroundApps.isNotEmpty() || keepAlive
+
+        fun describe(): String {
+            val parts = mutableListOf<String>()
+            if (runningScripts > 0) {
+                parts.add(
+                    if (runningScripts == 1) "1 script corriendo" else "$runningScripts scripts corriendo",
+                )
+            }
+            if (backgroundApps.isNotEmpty()) {
+                parts.add("${backgroundApps.joinToString(", ")} en segundo plano")
+            }
+            if (keepAlive) {
+                parts.add("Modo siempre activo")
+            }
+            return if (parts.isEmpty()) "Sin módulos activos" else parts.joinToString(" · ")
+        }
+    }
+
+    fun currentReasons(): LifecycleReasons {
+        val runningScripts = processTable.list().count {
+            it.kind == ProcessKind.SCRIPT && it.state == ProcessState.RUNNING
+        } + synchronized(pendingLock) { pendingScripts.size }
+        val apps = synchronized(lifecycleLock) { backgroundAppNames.values.toList() }
+        return LifecycleReasons(runningScripts, apps, settings.keepAliveEnabled)
+    }
+
+    fun hasActiveReasons(): Boolean = currentReasons().any
+
+    /**
+     * Re-evalúa la política de ciclo de vida. Se llama ante cada cambio de estado
+     * de procesos, apertura/cierre de mini-apps, unbind total, onTaskRemoved
+     * y cambios del ajuste keep-alive.
+     */
+    fun reevaluateLifecycle() {
+        mainHandler.post { evaluateLifecycleNow() }
+    }
+
+    private fun evaluateLifecycleNow() {
+        if (shuttingDown) return
+        val reasons = currentReasons()
+        if (reasons.any) {
+            mainHandler.removeCallbacks(idleShutdownRunnable)
+            shutdownScheduled = false
+            // Con motivos, el servicio debe estar iniciado (no sólo ligado) para
+            // sobrevivir al cierre de la UI, y en foreground.
+            if (!foregroundActive) {
+                try {
+                    startService(Intent(this, HubCoreService::class.java))
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo auto-iniciar el servicio", e)
+                }
+            }
+            if (foregroundActive) {
+                updateForegroundNotification(reasons.describe())
+            }
+        } else {
+            terminateWorkerIfIdle()
+            if (!shutdownScheduled) {
+                shutdownScheduled = true
+                mainHandler.postDelayed(idleShutdownRunnable, IDLE_GRACE_MS)
+            }
+        }
+    }
+
+    private fun performIdleShutdown() {
+        shutdownScheduled = false
+        if (shuttingDown) return
+        if (hasActiveReasons()) {
+            reevaluateLifecycle()
+            return
+        }
+        Log.i(TAG, "Hub inactivo: deteniendo el servicio tras el período de gracia")
+        terminateWorkerIfIdle()
+        stopForeground(true)
+        foregroundActive = false
+        stopSelf()
+    }
+
+    /**
+     * "Apagar Hub": mata todos los scripts, cierra las mini-apps abiertas,
+     * termina el worker y detiene el servicio ignorando el ajuste keep-alive.
+     */
+    fun shutdownHub() {
+        Log.i(TAG, "Apagar Hub solicitado")
+        shuttingDown = true
+        mainHandler.removeCallbacks(idleShutdownRunnable)
+        coreExecutor.execute {
+            val runningScripts = processTable.list().filter {
+                it.kind == ProcessKind.SCRIPT && it.state == ProcessState.RUNNING
+            }
+            for (process in runningScripts) {
+                stopScript(process.pid)
+            }
+        }
+        MiniAppActivity.closeAll()
+        killWorker()
+        synchronized(workerLock) {
+            worker = null
+            workerBinder = null
+        }
+        try {
+            if (workerBound) {
+                unbindService(workerConnection)
+                workerBound = false
+            }
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "El worker ya no estaba enlazado", e)
+        }
+        stopForeground(true)
+        foregroundActive = false
+        stopSelf()
+    }
+
+    /** Desenlaza y termina :python_worker cuando no quedan scripts vivos ni en cola. */
+    private fun terminateWorkerIfIdle() {
+        val pendingCount = synchronized(pendingLock) { pendingScripts.size }
+        val runningScripts = processTable.list().count {
+            it.kind == ProcessKind.SCRIPT && it.state == ProcessState.RUNNING
+        }
+        if (runningScripts > 0 || pendingCount > 0) return
+        val workerPid = try {
+            synchronized(workerLock) { worker }?.processPid
+        } catch (e: RemoteException) {
+            null
+        }
+        val wasBound = synchronized(workerLock) {
+            val bound = workerBound || worker != null
+            worker = null
+            workerBinder = null
+            workerBound = false
+            bound
+        }
+        if (wasBound) {
+            try {
+                unbindService(workerConnection)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "El worker ya no estaba enlazado", e)
+            }
+        }
+        if (workerPid != null && workerPid > 0) {
+            Log.i(TAG, "Terminando :python_worker inactivo (pid $workerPid)")
+            Process.killProcess(workerPid)
+        }
+    }
+
+    fun isKeepAliveEnabled(): Boolean = settings.keepAliveEnabled
+
+    fun setKeepAliveEnabled(enabled: Boolean) {
+        settings.keepAliveEnabled = enabled
+        reevaluateLifecycle()
+    }
+
+    fun hubSettings(): HubSettings = settings
+
     private fun bindWorker() {
         if (shuttingDown) return
         synchronized(workerLock) {
@@ -466,7 +672,7 @@ class HubCoreService : Service() {
             worker = null
             workerBinder = null
             workerBound = false
-            hadWorker && !shuttingDown
+            hadWorker && !shuttingDown && hasActiveScriptsOrQueue()
         }
         if (!shouldRebind) return
         try {
@@ -478,8 +684,16 @@ class HubCoreService : Service() {
     }
 
 
+    private fun hasActiveScriptsOrQueue(): Boolean {
+        val running = processTable.list().any {
+            it.kind == ProcessKind.SCRIPT && it.state == ProcessState.RUNNING
+        }
+        val pending = synchronized(pendingLock) { pendingScripts.isNotEmpty() }
+        return running || pending
+    }
+
     private fun startInForeground() {
-        val notification = buildNotification()
+        val notification = buildNotification(currentReasons().describe())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -489,20 +703,43 @@ class HubCoreService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        foregroundActive = true
     }
 
-    private fun buildNotification(): Notification {
+    private fun updateForegroundNotification(reasonText: String) {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.notify(NOTIFICATION_ID, buildNotification(reasonText))
+    }
+
+    private fun buildNotification(reasonText: String): Notification {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        val shutdownIntent = PendingIntent.getService(
+            this,
+            REQUEST_SHUTDOWN_HUB,
+            Intent(this, HubCoreService::class.java).setAction(ACTION_SHUTDOWN_HUB),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            REQUEST_OPEN_APP,
+            packageManager.getLaunchIntentForPackage(packageName)
+                ?: Intent(this, HubCoreService::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         return builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Modular Hub activo")
-            .setContentText("Ejecutando módulos locales")
+            .setContentText(reasonText)
             .setOngoing(true)
+            .setContentIntent(openAppIntent)
+            .addAction(
+                Notification.Action.Builder(null, "Apagar Hub", shutdownIntent).build(),
+            )
             .build()
     }
 
@@ -536,5 +773,9 @@ class HubCoreService : Service() {
         private const val INTERRUPT_AFTER_MS = 3_000L
         private const val PREFS_CORE_STATE = "hub_core_state"
         private const val KEY_PREINSTALLS_DONE = "preinstalls_first_boot_done"
+        private const val IDLE_GRACE_MS = 30_000L
+        private const val REQUEST_SHUTDOWN_HUB = 4201
+        private const val REQUEST_OPEN_APP = 4202
+        const val ACTION_SHUTDOWN_HUB = "com.modularhub.app.action.SHUTDOWN_HUB"
     }
 }

@@ -658,10 +658,24 @@ class MiniAppActivity : Activity(), ServiceConnection {
 
         fun closeTasksForModule(moduleId: String) {
             val activities = liveActivities[moduleId] ?: return
-            val snapshot = synchronized(activities) {
+            closeActivitySet(activities)
+        }
+
+        fun closeAll() {
+            val snapshot = mutableListOf<MutableSet<WeakReference<MiniAppActivity>>>()
+            synchronized(liveActivities) {
+                snapshot.addAll(liveActivities.values)
+            }
+            for (activities in snapshot) {
+                closeActivitySet(activities)
+            }
+        }
+
+        private fun closeActivitySet(activities: MutableSet<WeakReference<MiniAppActivity>>) {
+            val targets = synchronized(activities) {
                 activities.mapNotNull { it.get() }
             }
-            for (activity in snapshot) {
+            for (activity in targets) {
                 activity.runOnUiThread {
                     if (!activity.isFinishing && !activity.isDestroyed) {
                         activity.finishAndRemoveTask()

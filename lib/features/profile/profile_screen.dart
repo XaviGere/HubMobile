@@ -277,6 +277,39 @@ class _MqttCard extends StatelessWidget {
 class _ThresholdsCard extends StatelessWidget {
   const _ThresholdsCard();
 
+  Future<void> _confirmShutdown(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('¿Apagar el Hub?'),
+        content: const Text(
+          'Se detendrán todos los scripts, se cerrarán las mini-apps abiertas '
+          'y el servicio en segundo plano se apagará. El Hub se reactiva al '
+          'volver a abrir la app o al iniciar un módulo.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: HubColors.err),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Apagar Hub'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await hub.shutdownHub();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Hub apagado')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     Widget slider(
@@ -313,6 +346,25 @@ class _ThresholdsCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Mantener Hub activo en segundo plano'),
+              subtitle: const Text(
+                'Sólo hace falta para MQTT/MCP o automatizaciones; apagado ahorra batería',
+              ),
+              value: hub.keepAliveEnabled,
+              onChanged: (v) => unawaited(hub.setKeepAlive(v)),
+            ),
+            const SizedBox(height: 4),
+            OutlinedButton.icon(
+              onPressed: () => unawaited(_confirmShutdown(context)),
+              icon: const Icon(Icons.power_settings_new, color: HubColors.err),
+              label: const Text(
+                'Apagar Hub',
+                style: TextStyle(color: HubColors.err),
+              ),
+            ),
+            const SizedBox(height: 14),
             slider(
               'Techo de RAM (:python_worker)',
               '${hub.globalRamLimit.round()} MB',

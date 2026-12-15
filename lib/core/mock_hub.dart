@@ -165,6 +165,46 @@ class HubState extends ChangeNotifier {
   int graceSeconds = 60;
   void touch() => notifyListeners();
 
+  // ---- Segundo plano / Apagar Hub ----
+  bool keepAliveEnabled = false;
+  bool keepAliveLoaded = false;
+
+  Future<void> loadKeepAlive() async {
+    if (!_useNativeBackend) {
+      keepAliveLoaded = true;
+      return;
+    }
+    try {
+      keepAliveEnabled = await HubChannel.instance.getKeepAliveEnabled();
+    } catch (error) {
+      debugPrint('No se pudo leer el ajuste de segundo plano: $error');
+    }
+    keepAliveLoaded = true;
+    notifyListeners();
+  }
+
+  Future<void> setKeepAlive(bool enabled) async {
+    keepAliveEnabled = enabled;
+    notifyListeners();
+    if (!_useNativeBackend) return;
+    try {
+      await HubChannel.instance.setKeepAliveEnabled(enabled);
+    } catch (error) {
+      debugPrint('No se pudo guardar el ajuste de segundo plano: $error');
+    }
+  }
+
+  /// "Apagar Hub": detiene scripts, cierra mini-apps y apaga el servicio.
+  Future<void> shutdownHub() async {
+    killAll();
+    if (!_useNativeBackend) return;
+    try {
+      await HubChannel.instance.shutdownHub();
+    } catch (error) {
+      debugPrint('No se pudo apagar el Hub: $error');
+    }
+  }
+
   // ---- Actualización del Hub ----
   HubUpdateInfo? hubUpdate;
   bool checkingHubUpdate = false;
@@ -502,6 +542,7 @@ class HubState extends ChangeNotifier {
     await refreshStoreCatalog();
     await refreshInstalledApps();
     await refreshScriptProcesses();
+    await loadKeepAlive();
   }
 
   void _syncInstalledScripts(List<HubCatalogPackage> catalog) {

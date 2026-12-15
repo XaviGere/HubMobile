@@ -11,6 +11,22 @@ El Hub opera bajo un esquema multiproceso para garantizar aislamiento de fallos,
      - **Cliente MQTT nativo** (Eclipse Paho / HiveMQ MQTT Client) compartido por todo el sistema.
      - **Servidor MCP embebido** (Ktor CIO HTTP/SSE) para agentes IA externos.
    - Flutter habla con el Core mediante `MethodChannel` (comandos) y `EventChannel` (logs, telemetría, estados). El comando `uninstallPackage` recibe `{moduleId, deleteData?}`; `deleteData` es booleano, por defecto `false`, y cuando es `true` el Core borra también el KV aislado del módulo después de detener sus procesos y cerrar la tarea de su Mini-App si estaba abierta.
+
+### 1.1. Ciclo de vida del Foreground Service (política de batería)
+El `HubCoreService` **no** vive en foreground de forma permanente: sólo se mantiene activo mientras exista un motivo real:
+
+1. Algún script en estado `RUNNING` o en cola de arranque.
+2. Alguna Mini-App con `background: true` abierta (su sesión/`pid` sigue viva).
+3. El ajuste `Mantener Hub activo en segundo plano` de `Perfil` encendido (persistido en SharedPreferences del proceso principal, por defecto **apagado**).
+
+Reglas operativas:
+- La UI de Flutter abierta **no** es motivo: mientras está abierta el servicio puede estar ligado/iniciado, pero al cerrarse la UI (unbind total) o en `onTaskRemoved`, si no hay motivos, el servicio entra en un período de gracia de **30 segundos** y luego hace `stopForeground` + `stopSelf`, desliga `:python_worker` y termina su proceso (el worker nunca queda vivo sin scripts).
+- Cuando hay motivos el servicio se auto-inicia (`START_STICKY`); sin motivos responde `START_NOT_STICKY` para que Android no lo reviva. La política se re-evalúa ante cada cambio de estado de procesos.
+- `:python_worker` sólo se enlaza cuando hay scripts que correr; al quedar vacío se desenlaza y se mata su proceso.
+- La notificación del FGS explica el motivo activo (`2 scripts corriendo`, `Mapa Comercios en segundo plano`, `Modo siempre activo`) y tiene una acción **`Apagar Hub`**.
+- **`Apagar Hub`** (desde la notificación o desde `Perfil` con confirmación): detiene todos los scripts (Kill All), cierra las tareas de todas las Mini-Apps (`MiniAppActivity.closeAll`), termina el worker y hace `stopForeground` + `stopSelf`, ignorando el ajuste keep-alive.
+- Flutter tolera el servicio detenido: `ensureCoreStarted` lo vuelve a levantar al abrir una mini-app o iniciar un script, y el resto de comandos lo enlazan con `BIND_AUTO_CREATE`. El muestreo de telemetría nativo no corre cuando no hay módulos activos (ver §3).
+
 2. **Proceso Worker (`com.modularhub.app:python_worker`) — "Sandbox de Python":**
    - Aloja únicamente el `PythonWorkerService` (servicio *bound*, sin FGS propio: hereda la prioridad del `HubCoreService` que lo enlaza con `BIND_AUTO_CREATE | BIND_IMPORTANT`).
    - Ejecuta el intérprete CPython embebido vía **Chaquopy** (ARM64) y el pool de hilos de scripts.

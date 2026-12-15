@@ -99,6 +99,18 @@ class CoreChannels(
                 downloadAndInstallHubUpdate(core, result)
             }
             "openMiniApp" -> openMiniApp(call, result)
+            "shutdownHub" -> withService(call, result) { core ->
+                core.shutdownHub()
+                result.success(true)
+            }
+            "getKeepAliveEnabled" -> withService(call, result) { core ->
+                result.success(core.isKeepAliveEnabled())
+            }
+            "setKeepAliveEnabled" -> withService(call, result) { core ->
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                core.setKeepAliveEnabled(enabled)
+                result.success(true)
+            }
             else -> result.notImplemented()
         }
     }

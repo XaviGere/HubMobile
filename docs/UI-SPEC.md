@@ -81,6 +81,8 @@ Organizada en secciones limpias con tarjetas de ajustes:
 3. **Conexión MQTT Global (ESP32 / IoT):**
    - Configuración de Host, Puerto, TLS, Usuario/Contraseña y Client ID persistente. Indicador de estado de conexión en vivo.
 4. **Umbrales Globales de Seguridad (Térmico, Batería y RAM):**
+   - Switch `Mantener Hub activo en segundo plano` (por defecto **apagado**), con texto de ayuda: `Sólo hace falta para MQTT/MCP o automatizaciones; apagado ahorra batería`.
+   - Botón **`Apagar Hub`** con diálogo de confirmación: detiene todos los scripts, cierra las mini-apps abiertas y apaga el servicio en segundo plano (ver `docs/ARCHITECTURE.md` §1.1). La notificación del servicio ofrece la misma acción sin confirmación.
    - Techo global de RAM para `:python_worker` (MB).
    - Temperatura máxima global de batería (ej. `42 °C`) y acción automática (`Alertar`, `Reducir prioridad`, `Pausar no críticos`).
    - Umbral global de consumo energético anormal (ej. `> 2.5x consumo base` sostenido por `60s`) y botón para calibrar línea base en reposo.
