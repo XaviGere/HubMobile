@@ -14,6 +14,7 @@ class HubEvent {
     this.detail,
     this.downloadedBytes,
     this.totalBytes,
+    this.telemetry,
   });
 
   factory HubEvent.fromMap(Map<dynamic, dynamic> map) {
@@ -28,6 +29,7 @@ class HubEvent {
       detail: map['detail'] as String?,
       downloadedBytes: (map['downloadedBytes'] as num?)?.toInt(),
       totalBytes: (map['totalBytes'] as num?)?.toInt(),
+      telemetry: map['type'] == 'telemetry' ? HubTelemetry.fromMap(map) : null,
     );
   }
 
@@ -41,6 +43,7 @@ class HubEvent {
   final String? detail;
   final int? downloadedBytes;
   final int? totalBytes;
+  final HubTelemetry? telemetry;
 }
 
 class HubProcessInfo {
@@ -207,6 +210,42 @@ class HubUpdateResult {
   final String message;
 }
 
+class HubTelemetry {
+  const HubTelemetry({
+    required this.serviceActive,
+    required this.workerRamMb,
+    required this.ramLimitMb,
+    required this.tempC,
+    required this.currentMa,
+    required this.baselineMa,
+    required this.powerRatio,
+    required this.calibrating,
+  });
+
+  factory HubTelemetry.fromMap(Map<dynamic, dynamic> map) {
+    double num2d(String key) => (map[key] as num?)?.toDouble() ?? 0.0;
+    return HubTelemetry(
+      serviceActive: map['serviceActive'] as bool? ?? false,
+      workerRamMb: num2d('workerRamMb'),
+      ramLimitMb: num2d('ramLimitMb'),
+      tempC: num2d('tempC'),
+      currentMa: num2d('currentMa'),
+      baselineMa: num2d('baselineMa'),
+      powerRatio: num2d('powerRatio'),
+      calibrating: map['calibrating'] as bool? ?? false,
+    );
+  }
+
+  final bool serviceActive;
+  final double workerRamMb;
+  final double ramLimitMb;
+  final double tempC;
+  final double currentMa;
+  final double baselineMa;
+  final double powerRatio;
+  final bool calibrating;
+}
+
 class HubChannel {
   HubChannel._();
 
@@ -337,6 +376,59 @@ class HubChannel {
     final applied = await _methodChannel.invokeMethod<bool>(
       'setKeepAliveEnabled',
       {'enabled': enabled},
+    );
+    return applied ?? false;
+  }
+
+  Future<HubTelemetry> getTelemetry() async {
+    final raw = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'getTelemetry',
+    );
+    if (raw == null) {
+      throw StateError('El core no devolvió telemetría');
+    }
+    return HubTelemetry.fromMap(raw);
+  }
+
+  Future<Map<String, dynamic>> getWatchdogSettings() async {
+    final raw = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'getWatchdogSettings',
+    );
+    return (raw ?? const {}).map((k, v) => MapEntry(k.toString(), v));
+  }
+
+  Future<bool> setWatchdogSettings(Map<String, dynamic> settings) async {
+    final applied = await _methodChannel.invokeMethod<bool>(
+      'setWatchdogSettings',
+      settings,
+    );
+    return applied ?? false;
+  }
+
+  /// "started" si empezó la medición en reposo, "modules_active" si hay
+  /// que detener los módulos primero.
+  Future<String> calibrateBaseline() async {
+    final status = await _methodChannel.invokeMethod<String>(
+      'calibrateBaseline',
+    );
+    return status ?? 'error';
+  }
+
+  Future<Map<String, dynamic>> getModuleConfig(String moduleId) async {
+    final raw = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'getModuleConfig',
+      {'moduleId': moduleId},
+    );
+    return (raw ?? const {}).map((k, v) => MapEntry(k.toString(), v));
+  }
+
+  Future<bool> setModuleConfig(
+    String moduleId,
+    Map<String, dynamic> config,
+  ) async {
+    final applied = await _methodChannel.invokeMethod<bool>(
+      'setModuleConfig',
+      {'moduleId': moduleId, 'config': config},
     );
     return applied ?? false;
   }

@@ -277,6 +277,22 @@ class _MqttCard extends StatelessWidget {
 class _ThresholdsCard extends StatelessWidget {
   const _ThresholdsCard();
 
+  Future<void> _calibrate(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final error = await hub.calibrateBaseline();
+    if (error != null) {
+      messenger.showSnackBar(SnackBar(content: Text(error)));
+    } else {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Calibrando línea base en reposo durante ~30 s. No inicies módulos.',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _confirmShutdown(BuildContext context) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -336,6 +352,7 @@ class _ThresholdsCard extends StatelessWidget {
             set(x);
             hub.touch();
           },
+          onChangeEnd: (_) => unawaited(hub.persistWatchdogSettings()),
         ),
       ],
     );
@@ -399,6 +416,7 @@ class _ThresholdsCard extends StatelessWidget {
               onSelectionChanged: (v) {
                 hub.tempAction = v.first;
                 hub.touch();
+                unawaited(hub.persistWatchdogSettings());
               },
             ),
             const SizedBox(height: 14),
@@ -410,18 +428,28 @@ class _ThresholdsCard extends StatelessWidget {
               5,
               (v) => hub.globalPowerRatio = v,
             ),
+            if (hub.baselineMa > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Línea base: ${hub.baselineMa.toStringAsFixed(0)} mA en reposo',
+                  style: const TextStyle(fontFamily: kMono, fontSize: 12),
+                ),
+              ),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
                 OutlinedButton.icon(
-                  onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Calibrando línea base en reposo… (demo)'),
-                    ),
-                  ),
+                  onPressed: hub.calibratingBaseline
+                      ? null
+                      : () => unawaited(_calibrate(context)),
                   icon: const Icon(Icons.tune),
-                  label: const Text('Calibrar línea base'),
+                  label: Text(
+                    hub.calibratingBaseline
+                        ? 'Calibrando… (~30 s)'
+                        : 'Calibrar línea base',
+                  ),
                 ),
                 OutlinedButton.icon(
                   onPressed: () => ScaffoldMessenger.of(context).showSnackBar(

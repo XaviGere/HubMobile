@@ -53,13 +53,21 @@ Reglas operativas:
 ---
 
 ## 3. Motor de Telemetría, Temperatura y Consumo Proporcional
-Cada **5 segundos**, el Watchdog nativo recolecta:
-- **RAM física real (`PSS`):** Mediante `Debug.MemoryInfo().totalPss` en `:python_worker` y `ActivityManager.getProcessMemoryInfo()` por proceso.
-- **Temperatura y Corriente de Batería:** Mediante `Intent.ACTION_BATTERY_CHANGED` (`EXTRA_TEMPERATURE`) y `BatteryManager.BATTERY_PROPERTY_CURRENT_NOW` (en microamperios).
+El Watchdog nativo (`core/Watchdog.kt` + lógica pura testeable en `core/WatchdogLogic.kt`) corre en el proceso principal con un ciclo de muestreo cada **5 segundos**, activo **sólo** mientras haya módulos activos, el modo siempre activo esté encendido o una calibración de línea base esté en curso (nunca muestrea con el Hub dormido, ver §1.1). Recolecta:
+- **RAM física real (`PSS`):** `ActivityManager.getProcessMemoryInfo()` sobre el PID de `:python_worker`.
+- **Temperatura y Corriente de Batería:** `Intent.ACTION_BATTERY_CHANGED` (`EXTRA_TEMPERATURE`, décimas de °C) y `BatteryManager.BATTERY_PROPERTY_CURRENT_NOW`.
+- **Normalización de corriente (heurística documentada):** la mayoría de los equipos reporta µA con signo negativo al descargar; otros reportan mA o con signo positivo. Magnitudes >= 10000 se interpretan como µA y se dividen por 1000; menores se asumen ya en mA. El resultado es corriente de descarga en mA en valor absoluto (`CurrentNormalizer`).
 - **Cálculo de Consumo Proporcional Anormal:**
-  1. El Hub mantiene una **Línea Base (`baseline_ma`)** calibrada cuando no hay scripts ni mini-apps activas (promedio móvil exponencial en reposo).
-  2. Con módulos activos, calcula el ratio: `ratio = current_ma / baseline_ma`.
-  3. Cada módulo puede definir su propio umbral `(max_temp_c, max_power_ratio)` o heredar el global de `Perfil`. Si se supera el umbral durante más de `grace_period_sec` (default `60s`), se dispara una alerta y se aplica la acción configurada (`warn`, `throttle`, `stop`).
+  1. El Hub mantiene una **Línea Base (`baseline_ma`)** persistida en el proceso principal: un promedio móvil exponencial (α=0.2) alimentado sólo con muestras en reposo (sin scripts ni mini-apps activas) cuando el servicio está vivo, más el botón **Calibrar línea base** de `Perfil`, que mide en reposo durante ~30 s y guarda el promedio (si hay módulos activos, la calibración se rechaza y la UI avisa que hay que detenerlos primero).
+  2. Con módulos activos, calcula el ratio: `ratio = current_ma / baseline_ma` (sin baseline no se evalúa consumo).
+  3. Cada módulo puede definir su propio umbral `(max_temp_c, max_power_ratio, max_ram_mb)` o heredar el global de `Perfil` — cadena de resolución: override de la UI > `thresholds` del `manifest.json` > global. Si se supera el umbral durante más de `grace_period_sec` (default `60s`), se aplica la acción configurada (`warn`, `throttle`, `stop`).
+- **Atribución en v1:** RAM, temperatura y corriente no son atribuibles por script (todos comparten `:python_worker` y las mini-apps comparten el proceso principal); cada métrica global se evalúa contra el umbral efectivo de **cada** módulo activo y la acción cae sobre los módulos cuyo umbral individual fue violado.
+- **Acciones:**
+  - `warn`: notificación de alerta + log.
+  - `stop`: detiene el script/mini-app cuyo umbral se violó.
+  - `throttle`: en v1 no hay mecanismo de estrangulamiento de CPU por hilo, así que se implementa como `stop` de los scripts no críticos del módulo afectado (los críticos son los de `restart_policy: "always"`); queda documentado para cuando exista el scheduler de la v2.
+  - **RAM del worker sobre el hard limit global:** Nivel 3 inmediato (sin grace period) — matar `:python_worker` y relanzar sólo los scripts con `restart_policy: "always"` (§2).
+- **Telemetría en vivo:** cada muestra se emite por el `EventChannel` (`type="telemetry"`) con RAM del worker vs límite, temperatura, corriente, baseline y ratio, que consume el panel de la pestaña `Scripts`.
 
 ---
 

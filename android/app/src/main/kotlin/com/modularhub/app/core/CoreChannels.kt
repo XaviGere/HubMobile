@@ -111,6 +111,36 @@ class CoreChannels(
                 core.setKeepAliveEnabled(enabled)
                 result.success(true)
             }
+            "getTelemetry" -> withService(call, result) { core ->
+                result.success(core.watchdog().snapshot())
+            }
+            "getWatchdogSettings" -> withService(call, result) { core ->
+                result.success(core.hubSettings().exportGlobalSettings())
+            }
+            "setWatchdogSettings" -> withService(call, result) { core ->
+                val args = call.arguments as? Map<String, Any?>
+                if (args != null) {
+                    core.hubSettings().applyGlobalSettings(args)
+                    core.reevaluateLifecycle()
+                }
+                result.success(true)
+            }
+            "calibrateBaseline" -> withService(call, result) { core ->
+                result.success(core.watchdog().calibrateBaseline())
+            }
+            "getModuleConfig" -> withService(call, result) { core ->
+                val moduleId = call.argument<String>("moduleId").orEmpty()
+                result.success(configToMap(core.hubSettings().getModuleConfig(moduleId)))
+            }
+            "setModuleConfig" -> withService(call, result) { core ->
+                val moduleId = call.argument<String>("moduleId").orEmpty()
+                val config = call.argument<Map<String, Any?>>("config").orEmpty()
+                if (moduleId.isNotBlank()) {
+                    core.hubSettings().setModuleConfig(moduleId, org.json.JSONObject(config))
+                    core.reevaluateLifecycle()
+                }
+                result.success(true)
+            }
             else -> result.notImplemented()
         }
     }
@@ -358,6 +388,17 @@ class CoreChannels(
         val call: MethodCall,
         val result: MethodChannel.Result,
     )
+
+    private fun configToMap(config: org.json.JSONObject): Map<String, Any?> {
+        val map = mutableMapOf<String, Any?>()
+        val keys = config.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = config.opt(key)
+            map[key] = if (value === org.json.JSONObject.NULL) null else value
+        }
+        return map
+    }
 
     companion object {
         private const val TAG = "CoreChannels"

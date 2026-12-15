@@ -94,6 +94,18 @@ class HubCoreService : Service() {
         )
     }
     private val hubUpdater by lazy { HubUpdater(applicationContext) }
+    private val watchdog by lazy {
+        Watchdog(
+            context = applicationContext,
+            settings = settings,
+            activeModulesProvider = { activeModuleThresholds() },
+            workerPidProvider = { currentWorkerPid() },
+            stopModuleScripts = { moduleId -> stopActiveModuleProcesses(moduleId) },
+            closeMiniApp = { moduleId -> MiniAppActivity.closeTasksForModule(moduleId) },
+            hardKillWorker = { killWorker() },
+            isForegroundAlive = { foregroundActive },
+        )
+    }
     private val coreExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hub-core-io")
     }
@@ -219,6 +231,7 @@ class HubCoreService : Service() {
     override fun onDestroy() {
         shuttingDown = true
         mainHandler.removeCallbacks(idleShutdownRunnable)
+        watchdog.close()
         coreExecutor.shutdownNow()
         synchronized(workerLock) {
             worker = null
@@ -525,6 +538,7 @@ class HubCoreService : Service() {
 
     private fun evaluateLifecycleNow() {
         if (shuttingDown) return
+        watchdog.reevaluate(hasActiveModules())
         val reasons = currentReasons()
         if (reasons.any) {
             mainHandler.removeCallbacks(idleShutdownRunnable)
@@ -639,6 +653,52 @@ class HubCoreService : Service() {
     }
 
     fun hubSettings(): HubSettings = settings
+
+    fun watchdog(): Watchdog = watchdog
+
+    /** Módulos activos con sus umbrales efectivos (override del manifest/UI o global). */
+    private fun activeModuleThresholds(): List<ModuleThresholdInput> {
+        return processTable.list()
+            .filter { it.state == ProcessState.RUNNING || it.kind == ProcessKind.APP }
+            .map { entry ->
+                val config = settings.getModuleConfig(entry.moduleId)
+                val useGlobal = config.optBoolean("useGlobalThresholds", true)
+                // Cadena de resolución: override de UI > thresholds del manifest > global.
+                val manifestThresholds = runCatching {
+                    val module = moduleRegistry.list().firstOrNull { it.id == entry.moduleId }
+                    module?.let { JSONObject(it.manifestJson).optJSONObject("thresholds") }
+                }.getOrNull()
+                fun pick(key: String): Double? {
+                    if (useGlobal) return null
+                    val overrideValue = config.optDouble(key)
+                    if (overrideValue > 0) return overrideValue
+                    val manifestValue = manifestThresholds?.optDouble(key) ?: 0.0
+                    return manifestValue.takeIf { it > 0 }
+                }
+                ModuleThresholdInput(
+                    moduleId = entry.moduleId,
+                    kind = entry.kind.name,
+                    useGlobal = useGlobal,
+                    maxRamMb = pick("max_ram_mb") ?: pick("maxRamMb"),
+                    maxTempC = pick("max_temp_c") ?: pick("maxTempC"),
+                    maxPowerRatio = pick("max_power_ratio") ?: pick("maxPowerRatio"),
+                )
+            }
+    }
+
+    private fun currentWorkerPid(): Int? {
+        return try {
+            synchronized(workerLock) { worker }?.processPid
+        } catch (e: RemoteException) {
+            null
+        }
+    }
+
+    private fun hasActiveModules(): Boolean {
+        return processTable.list().any {
+            it.kind == ProcessKind.APP || it.state == ProcessState.RUNNING
+        } || synchronized(pendingLock) { pendingScripts.isNotEmpty() }
+    }
 
     private fun bindWorker() {
         if (shuttingDown) return

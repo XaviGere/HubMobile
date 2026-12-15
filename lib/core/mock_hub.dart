@@ -157,6 +157,21 @@ class HubState extends ChangeNotifier {
   double powerPct = 4;
   final double runtimeBaseRam = 38;
 
+  // ---- Telemetría real del Watchdog nativo ----
+  double workerRamMb = 0;
+  bool nativeServiceActive = false;
+  double currentMa = 0;
+  double baselineMa = 0;
+  double powerRatio = 0;
+  bool calibratingBaseline = false;
+
+  /// RAM total real usada por `:python_worker` (o simulada en modo demo).
+  double get displayRamUsed => _useNativeBackend ? workerRamMb : ramUsed;
+
+  /// Porcentaje de consumo sobre la línea base (+X%).
+  double get displayPowerPct =>
+      _useNativeBackend ? (powerRatio - 1) * 100 : powerPct;
+
   // ---- Umbrales globales (Perfil) ----
   double globalRamLimit = 400;
   double globalMaxTemp = 42;
@@ -202,6 +217,80 @@ class HubState extends ChangeNotifier {
       await HubChannel.instance.shutdownHub();
     } catch (error) {
       debugPrint('No se pudo apagar el Hub: $error');
+    }
+  }
+
+  // ---- Umbrales del Watchdog: persistencia real en el proceso principal ----
+  static const _actionToNative = {
+    'Alertar': 'warn',
+    'Reducir prioridad': 'throttle',
+    'Pausar no críticos': 'stop',
+  };
+  static const _actionFromNative = {
+    'warn': 'Alertar',
+    'throttle': 'Reducir prioridad',
+    'stop': 'Pausar no críticos',
+  };
+
+  Future<void> loadWatchdogSettings() async {
+    if (!_useNativeBackend) return;
+    try {
+      final s = await HubChannel.instance.getWatchdogSettings();
+      globalRamLimit = (s['ramLimitMb'] as num?)?.toDouble() ?? globalRamLimit;
+      globalMaxTemp = (s['maxTempC'] as num?)?.toDouble() ?? globalMaxTemp;
+      globalPowerRatio =
+          (s['powerRatio'] as num?)?.toDouble() ?? globalPowerRatio;
+      graceSeconds = (s['gracePeriodSec'] as num?)?.toInt() ?? graceSeconds;
+      tempAction = _actionFromNative[s['thresholdAction']] ?? tempAction;
+      baselineMa = (s['baselineMa'] as num?)?.toDouble() ?? baselineMa;
+      notifyListeners();
+    } catch (error) {
+      debugPrint('No se pudieron cargar los umbrales nativos: $error');
+    }
+  }
+
+  /// Persiste los umbrales globales actuales en el proceso principal.
+  Future<void> persistWatchdogSettings() async {
+    if (!_useNativeBackend) return;
+    try {
+      await HubChannel.instance.setWatchdogSettings({
+        'ramLimitMb': globalRamLimit.round(),
+        'maxTempC': globalMaxTemp,
+        'powerRatio': globalPowerRatio,
+        'gracePeriodSec': graceSeconds,
+        'thresholdAction': _actionToNative[tempAction] ?? 'warn',
+      });
+    } catch (error) {
+      debugPrint('No se pudieron persistir los umbrales: $error');
+    }
+  }
+
+  /// Inicia la calibración de línea base en reposo (~30 s).
+  /// Devuelve null si arrancó, o un mensaje de error para mostrar.
+  Future<String?> calibrateBaseline() async {
+    if (!_useNativeBackend) {
+      calibratingBaseline = true;
+      notifyListeners();
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      calibratingBaseline = false;
+      baselineMa = 210;
+      notifyListeners();
+      return null;
+    }
+    try {
+      final status = await HubChannel.instance.calibrateBaseline();
+      if (status == 'modules_active') {
+        return 'Detené los scripts y mini-apps activos antes de calibrar';
+      }
+      if (status != 'started') {
+        return 'No se pudo iniciar la calibración ($status)';
+      }
+      calibratingBaseline = true;
+      notifyListeners();
+      return null;
+    } catch (error) {
+      debugPrint('No se pudo calibrar la línea base: $error');
+      return 'Error al calibrar: $error';
     }
   }
 
@@ -543,6 +632,25 @@ class HubState extends ChangeNotifier {
     await refreshInstalledApps();
     await refreshScriptProcesses();
     await loadKeepAlive();
+    await loadWatchdogSettings();
+    unawaited(_refreshTelemetryOnce());
+  }
+
+  Future<void> _refreshTelemetryOnce() async {
+    if (!_useNativeBackend) return;
+    try {
+      final t = await HubChannel.instance.getTelemetry();
+      workerRamMb = t.workerRamMb;
+      nativeServiceActive = t.serviceActive;
+      if (t.tempC > 0) tempC = t.tempC;
+      currentMa = t.currentMa;
+      baselineMa = t.baselineMa;
+      powerRatio = t.powerRatio;
+      calibratingBaseline = t.calibrating;
+      notifyListeners();
+    } catch (error) {
+      debugPrint('No se pudo leer la telemetría nativa: $error');
+    }
   }
 
   void _syncInstalledScripts(List<HubCatalogPackage> catalog) {
@@ -854,7 +962,24 @@ class HubState extends ChangeNotifier {
       _onHubUpdateEvent(event);
       return;
     }
+    if (event.type == 'telemetry') {
+      _onTelemetryEvent(event);
+      return;
+    }
     _onScriptEvent(event);
+  }
+
+  void _onTelemetryEvent(HubEvent event) {
+    final t = event.telemetry;
+    if (t == null) return;
+    workerRamMb = t.workerRamMb;
+    nativeServiceActive = t.serviceActive;
+    tempC = t.tempC > 0 ? t.tempC : tempC;
+    currentMa = t.currentMa;
+    baselineMa = t.baselineMa;
+    powerRatio = t.powerRatio;
+    calibratingBaseline = t.calibrating;
+    notifyListeners();
   }
 
   void _onHubUpdateEvent(HubEvent event) {

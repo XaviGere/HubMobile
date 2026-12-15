@@ -52,8 +52,12 @@ class _TelemetryPanelState extends State<_TelemetryPanel> {
       builder: (context, _) {
         final state = widget.state;
         final cs = Theme.of(context).colorScheme;
-        final active = state.serviceActive;
-        final ramPct = state.ramUsed / state.globalRamLimit;
+        final active = state.usesNativeBackend
+            ? (state.nativeServiceActive || state.serviceActive)
+            : state.serviceActive;
+        final ramUsed = state.displayRamUsed;
+        final powerPct = state.displayPowerPct;
+        final ramPct = ramUsed / state.globalRamLimit;
         final tempColor = state.tempC >= state.globalMaxTemp
             ? HubColors.err
             : state.tempC >= state.globalMaxTemp - 3
@@ -84,11 +88,11 @@ class _TelemetryPanelState extends State<_TelemetryPanel> {
                 ]),
                 const SizedBox(height: 12),
                 Row(children: [
-                  _metric('RAM', '${state.ramUsed.round()} / ${state.globalRamLimit.round()} MB',
+                  _metric('RAM', '${ramUsed.round()} / ${state.globalRamLimit.round()} MB',
                       ramPct > 0.85 ? HubColors.warn : cs.onSurface),
                   _metric('Batería', '${state.tempC.toStringAsFixed(1)} °C', tempColor),
-                  _metric('Consumo', '+${state.powerPct.round()}% s/ base',
-                      state.powerPct > 100 ? HubColors.warn : cs.onSurface),
+                  _metric('Consumo', '${powerPct >= 0 ? '+' : ''}${powerPct.round()}% s/ base',
+                      powerPct > 100 ? HubColors.warn : cs.onSurface),
                 ]),
                 const SizedBox(height: 8),
                 ClipRRect(

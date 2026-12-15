@@ -86,6 +86,10 @@ object CoreEventCenter {
         )
     }
 
+    fun emitTelemetry(event: Map<String, Any>) {
+        emit(event)
+    }
+
     private fun emit(event: Map<String, Any>) {
         val current = sink ?: return
         mainHandler.post {
