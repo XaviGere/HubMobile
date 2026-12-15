@@ -52,7 +52,7 @@ Reglas operativas:
 - **Pool de Hilos:** Kotlin administra un `ExecutorService` que invoca funciones Python dentro de Chaquopy.
   - Modo `concurrent`: Múltiples scripts I/O-bound comparten el intérprete en hilos distintos bajo el GIL.
   - Modo `exclusive`: el hilo del script adquiere un lock global del worker (`_ExecutionGate` en `hub_runtime.py`, implementado con `threading.Condition`): espera a que no haya ningún otro script corriendo y, mientras corre, los demás arranques se encolan; los exclusivos en espera tienen preferencia para evitar inanición. El arranque del hilo no bloquea el executor del bridge: la espera ocurre dentro del propio hilo del script.
-- **Prioridad de hilo:** `Background` aplica `setpriority(PRIO_PROCESS, tid, 10)` (nice +10) al TID nativo del hilo del script vía `ctypes`/`libc` al inicio del hilo; `Default` no modifica la prioridad.
+- **Prioridad de hilo:** `Background` aplica `setpriority(PRIO_PROCESS, tid, 10)` (nice +10) al TID nativo del hilo del script vía `os.setpriority` al inicio del hilo; `Default` no modifica la prioridad.
 - **Cancelación y Hard-Kill:**
   - *Nivel 1 (Cooperativo):* `hub.is_cancelled()` cambia a `True`.
   - *Nivel 2 (Asincrónico):* Inyección de `KeyboardInterrupt` en el `thread_id` mediante `ctypes.pythonapi.PyThreadState_SetAsyncExc`.

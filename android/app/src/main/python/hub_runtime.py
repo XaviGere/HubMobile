@@ -1,5 +1,6 @@
 import ctypes
 import json
+import os
 import runpy
 import sys
 import threading
@@ -60,23 +61,26 @@ class _ExecutionGate:
 _gate = _ExecutionGate()
 _config_by_pid = {}
 
-try:
-    _libc = ctypes.CDLL("libc.so.6")
-except Exception:
-    _libc = None
-
-
 def _apply_thread_priority(background):
     """Prioridad de hilo Background (nice +10) vía setpriority del kernel.
     Linux/Android trata PRIO_PROCESS por TID para hilos individuales."""
-    if not background or _libc is None:
+    if not background:
         return
     try:
-        tid = threading.get_native_id()
-        # PRIO_PROCESS = 0; nice 10 = menor prioridad (Background).
-        _libc.setpriority(0, tid, 10)
-    except Exception:
-        pass
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+    except Exception as exc:
+        msg = "hub_runtime: no se pudo aplicar prioridad Background ({}: {})".format(
+            type(exc).__name__, exc
+        )
+        pid = getattr(_thread_local, "pid", None)
+        if pid is not None:
+            _emit_log(pid, "WARN", msg)
+        else:
+            try:
+                _original_stderr.write("WARN: {}\n".format(msg))
+                _original_stderr.flush()
+            except Exception:
+                pass
 
 
 def _now_ms():
