@@ -141,8 +141,125 @@ class CoreChannels(
                 }
                 result.success(true)
             }
+            "clearModuleCache" -> {
+                val moduleId = call.argument<String>("moduleId").orEmpty()
+                ioExecutor.execute {
+                    try {
+                        val freedBytes = clearModuleCacheNow(moduleId)
+                        mainHandler.post { result.success(freedBytes) }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            result.error("cache_failed", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                }
+            }
+            "shareLogFile" -> {
+                val moduleId = call.argument<String>("moduleId").orEmpty()
+                val content = call.argument<String>("content").orEmpty()
+                ioExecutor.execute {
+                    try {
+                        shareLogFileNow(moduleId, content)
+                        mainHandler.post { result.success(true) }
+                    } catch (e: Exception) {
+                        mainHandler.post {
+                            result.error("share_failed", e.message ?: e.javaClass.simpleName, null)
+                        }
+                    }
+                }
+            }
+            "isIgnoringBatteryOptimizations" -> {
+                val pm = activity.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                result.success(pm.isIgnoringBatteryOptimizations(activity.packageName))
+            }
+            "openBatteryOptimizationSettings" -> {
+                try {
+                    activity.startActivity(
+                        Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    )
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("settings_failed", e.message ?: e.javaClass.simpleName, null)
+                }
+            }
+            "getAppMemoryMb" -> {
+                val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                val infos = am.getProcessMemoryInfo(intArrayOf(android.os.Process.myPid()))
+                val pssMb = if (infos.isNotEmpty()) infos[0].totalPss / 1024.0 else 0.0
+                result.success(pssMb)
+            }
             else -> result.notImplemented()
         }
+    }
+
+    /**
+     * Borra los archivos temporales del módulo (cacheDir/modules/<id>) y la
+     * caché compartida del WebView. Android no permite limpiar la caché del
+     * WebView por origen: todas las mini-apps comparten el mismo perfil de
+     * WebView del proceso principal, así que la caché se limpia entera
+     * (documentado en ARCHITECTURE §4). El KV y los archivos instalados no
+     * se tocan.
+     * Devuelve los bytes liberados de los temporales del módulo.
+     */
+    private fun clearModuleCacheNow(moduleId: String): Long {
+        if (!moduleId.matches(Regex("[a-z0-9._-]+"))) {
+            throw IllegalArgumentException("moduleId inválido")
+        }
+        var freed = 0L
+        val scratch = java.io.File(activity.cacheDir, "modules/$moduleId")
+        if (scratch.isDirectory) {
+            freed = scratch.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            scratch.deleteRecursively()
+        }
+        // WebView.clearCache debe correr en el hilo principal con un WebView vivo.
+        val latch = java.util.concurrent.CountDownLatch(1)
+        mainHandler.post {
+            try {
+                val existing = MiniAppActivity.anyActiveWebView()
+                if (existing != null) {
+                    existing.clearCache(true)
+                } else {
+                    val view = android.webkit.WebView(activity)
+                    view.clearCache(true)
+                    view.destroy()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudo limpiar la caché del WebView", e)
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        return freed
+    }
+
+    /**
+     * Escribe el log en cacheDir/shared_logs/ y abre el share sheet de Android
+     * con una URI de FileProvider (exported=false, grant temporal de lectura).
+     */
+    private fun shareLogFileNow(moduleId: String, content: String) {
+        val safeId = moduleId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val dir = java.io.File(activity.cacheDir, "shared_logs")
+        dir.mkdirs()
+        // Limpia exports viejos para no acumular basura en cacheDir.
+        dir.listFiles()?.filter { it.name.startsWith("$safeId-") }?.forEach { it.delete() }
+        val file = java.io.File(dir, "$safeId-${System.currentTimeMillis()}.log")
+        file.writeText(content.ifBlank { "(sin líneas de log)" })
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            activity,
+            "${activity.packageName}.logshare",
+            file,
+        )
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Log de $moduleId")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(share, "Exportar log de $moduleId").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        mainHandler.post { activity.startActivity(chooser) }
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {

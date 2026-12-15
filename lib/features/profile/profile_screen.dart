@@ -451,17 +451,7 @@ class _ThresholdsCard extends StatelessWidget {
                         : 'Calibrar línea base',
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Abriría la exención de optimización de batería (demo)',
-                      ),
-                    ),
-                  ),
-                  icon: const Icon(Icons.battery_saver_outlined),
-                  label: const Text('Exención Doze'),
-                ),
+                const _DozeExemptionButton(),
               ],
             ),
             const SizedBox(height: 8),
@@ -513,6 +503,64 @@ class _AppearanceCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Botón de exención de optimización de batería: muestra el estado real
+/// (PowerManager.isIgnoringBatteryOptimizations) y abre los ajustes del
+/// sistema (ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).
+class _DozeExemptionButton extends StatefulWidget {
+  const _DozeExemptionButton();
+
+  @override
+  State<_DozeExemptionButton> createState() => _DozeExemptionButtonState();
+}
+
+class _DozeExemptionButtonState extends State<_DozeExemptionButton> {
+  bool? _exempt;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final exempt = await hub.isIgnoringBatteryOptimizations();
+    if (mounted) setState(() => _exempt = exempt);
+  }
+
+  Future<void> _openSettings() async {
+    final opened = await hub.openBatteryOptimizationSettings();
+    if (!mounted) return;
+    if (!opened) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No se pudieron abrir los ajustes')),
+      );
+      return;
+    }
+    // Al volver de los ajustes, relee el estado real.
+    unawaited(Future<void>.delayed(const Duration(seconds: 1), _refresh));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final exempt = _exempt;
+    return OutlinedButton.icon(
+      onPressed: hub.usesNativeBackend ? () => unawaited(_openSettings()) : null,
+      icon: Icon(
+        exempt == true
+            ? Icons.battery_saver
+            : Icons.battery_saver_outlined,
+      ),
+      label: Text(
+        exempt == null
+            ? 'Exención Doze'
+            : exempt
+                ? 'Doze: exenta'
+                : 'Doze: optimizada',
       ),
     );
   }

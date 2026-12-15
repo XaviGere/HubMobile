@@ -364,6 +364,76 @@ class HubState extends ChangeNotifier {
     }
   }
 
+  // ---- Acciones reales de mantenimiento (subtarea Fase 1) ----
+
+  /// Limpia la caché del módulo: temporales propios + caché compartida del
+  /// WebView (Android no permite limpiar por origen; ver ARCHITECTURE §4).
+  Future<bool> clearModuleCache(MiniApp app) async {
+    if (!_useNativeBackend) return true; // MockHub: comportamiento simulado
+    try {
+      await HubChannel.instance.clearModuleCache(app.id);
+      return true;
+    } catch (error) {
+      debugPrint('No se pudo limpiar la caché de ${app.id}: $error');
+      return false;
+    }
+  }
+
+  /// Genera el .log en cacheDir/shared_logs/ y abre el share sheet de Android.
+  Future<bool> exportScriptLogs(HubScript s) async {
+    final buffer = StringBuffer()
+      ..writeln('# Log de ${s.name} (${s.id})')
+      ..writeln('# Exportado: ${DateTime.now().toIso8601String()}')
+      ..writeln();
+    for (final line in s.logs) {
+      buffer.writeln(
+        '[${line.time.toIso8601String()}] ${line.level.padRight(5)} ${line.msg}',
+      );
+    }
+    if (!_useNativeBackend) {
+      debugPrint('exportScriptLogs (demo): ${s.logs.length} líneas');
+      return true;
+    }
+    try {
+      return await HubChannel.instance.shareLogFile(s.id, buffer.toString());
+    } catch (error) {
+      debugPrint('No se pudo exportar el log de ${s.id}: $error');
+      return false;
+    }
+  }
+
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    if (!_useNativeBackend) return false;
+    try {
+      return await HubChannel.instance.isIgnoringBatteryOptimizations();
+    } catch (error) {
+      debugPrint('No se pudo leer el estado de Doze: $error');
+      return false;
+    }
+  }
+
+  Future<bool> openBatteryOptimizationSettings() async {
+    if (!_useNativeBackend) return false;
+    try {
+      return await HubChannel.instance.openBatteryOptimizationSettings();
+    } catch (error) {
+      debugPrint('No se pudo abrir ajustes de batería: $error');
+      return false;
+    }
+  }
+
+  /// PSS real del proceso principal en MB (incluye WebViews de mini-apps;
+  /// no se puede atribuir memoria por mini-app al compartir proceso).
+  Future<double> mainProcessMemoryMb() async {
+    if (!_useNativeBackend) return 0;
+    try {
+      return await HubChannel.instance.getAppMemoryMb();
+    } catch (error) {
+      debugPrint('No se pudo leer la memoria del proceso: $error');
+      return 0;
+    }
+  }
+
   /// Inicia la calibración de línea base en reposo (~30 s).
   /// Devuelve null si arrancó, o un mensaje de error para mostrar.
   Future<String?> calibrateBaseline() async {

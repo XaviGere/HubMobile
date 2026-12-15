@@ -684,6 +684,26 @@ class MiniAppActivity : Activity(), ServiceConnection {
             }
         }
 
+        /** Devuelve algún WebView vivo de mini-app, si existe (para clearCache). */
+        fun anyActiveWebView(): WebView? {
+            val snapshot = mutableListOf<MutableSet<WeakReference<MiniAppActivity>>>()
+            synchronized(liveActivities) {
+                snapshot.addAll(liveActivities.values)
+            }
+            for (activities in snapshot) {
+                val targets = synchronized(activities) {
+                    activities.mapNotNull { it.get() }
+                }
+                for (activity in targets) {
+                    val view = activity.webView
+                    if (view != null && !activity.isFinishing && !activity.isDestroyed) {
+                        return view
+                    }
+                }
+            }
+            return null
+        }
+
         fun createIntent(context: Context, moduleId: String): Intent {
             return Intent(context, MiniAppActivity::class.java)
                 .putExtra(EXTRA_MODULE_ID, moduleId)

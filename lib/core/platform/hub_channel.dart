@@ -333,6 +333,45 @@ class HubChannel {
     return cleared ?? false;
   }
 
+  /// Borra los archivos temporales del módulo y la caché compartida del
+  /// WebView. Devuelve los bytes de temporales liberados.
+  Future<int> clearModuleCache(String moduleId) async {
+    final freed = await _methodChannel.invokeMethod<int>(
+      'clearModuleCache',
+      {'moduleId': moduleId},
+    );
+    return freed ?? 0;
+  }
+
+  /// Escribe el log en cacheDir/shared_logs/ y abre el share sheet de Android.
+  Future<bool> shareLogFile(String moduleId, String content) async {
+    final shared = await _methodChannel.invokeMethod<bool>(
+      'shareLogFile',
+      {'moduleId': moduleId, 'content': content},
+    );
+    return shared ?? false;
+  }
+
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    final value = await _methodChannel.invokeMethod<bool>(
+      'isIgnoringBatteryOptimizations',
+    );
+    return value ?? false;
+  }
+
+  Future<bool> openBatteryOptimizationSettings() async {
+    final opened = await _methodChannel.invokeMethod<bool>(
+      'openBatteryOptimizationSettings',
+    );
+    return opened ?? false;
+  }
+
+  /// PSS total del proceso principal en MB (UI + WebViews de mini-apps).
+  Future<double> getAppMemoryMb() async {
+    final mb = await _methodChannel.invokeMethod<double>('getAppMemoryMb');
+    return mb ?? 0;
+  }
+
   Future<HubUpdateInfo> checkHubUpdate() async {
     final raw = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>(
       'checkHubUpdate',

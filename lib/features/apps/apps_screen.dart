@@ -151,13 +151,28 @@ void showAppDetails(BuildContext context, MiniApp app) {
               ),
             ),
             const SectionTitle('Consumo'),
-            KvRow(
-              'RAM',
-              app.active
-                  ? '${app.ramWhenActive.round()} MB (WebView activo)'
-                  : '— (inactiva)',
-              mono: true,
-            ),
+            if (app.active && hub.usesNativeBackend)
+              // El WebView comparte el proceso principal con la UI: no se
+              // puede atribuir RAM por mini-app (ARCHITECTURE §1). Se muestra
+              // el PSS real total del proceso.
+              FutureBuilder<double>(
+                future: hub.mainProcessMemoryMb(),
+                builder: (context, snap) => KvRow(
+                  'RAM',
+                  snap.hasData
+                      ? '${snap.data!.round()} MB (proceso principal compartido)'
+                      : 'midiendo…',
+                  mono: true,
+                ),
+              )
+            else
+              KvRow(
+                'RAM',
+                app.active
+                    ? '${app.ramWhenActive.round()} MB (WebView activo)'
+                    : '— (inactiva)',
+                mono: true,
+              ),
             KvRow(
               'Almacenamiento',
               '${app.storageMb.toStringAsFixed(1)} MB (SQLite + archivos)',
@@ -184,7 +199,7 @@ void showAppDetails(BuildContext context, MiniApp app) {
               runSpacing: 8,
               children: [
                 OutlinedButton.icon(
-                  onPressed: () => _demo(context, 'Caché limpiada'),
+                  onPressed: () => _clearCache(context, app),
                   icon: const Icon(Icons.cleaning_services_outlined),
                   label: const Text('Limpiar caché'),
                 ),
@@ -211,6 +226,23 @@ void showAppDetails(BuildContext context, MiniApp app) {
   );
 }
 
+void _clearCache(BuildContext context, MiniApp app) {
+  final messenger = ScaffoldMessenger.of(context);
+  unawaited(
+    hub.clearModuleCache(app).then((cleared) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            cleared
+                ? 'Caché limpiada (temporales del módulo y caché del WebView)'
+                : 'No se pudo limpiar la caché',
+          ),
+        ),
+      );
+    }),
+  );
+}
+
 void _clearAppData(BuildContext context, MiniApp app) {
   if (!hub.usesNativeBackend) {
     _demo(context, 'Datos borrados (demo)');
@@ -218,7 +250,30 @@ void _clearAppData(BuildContext context, MiniApp app) {
   }
   final messenger = ScaffoldMessenger.of(context);
   unawaited(
-    hub.clearAppData(app).then((cleared) {
+    showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Borrar datos de ${app.name}'),
+        content: const Text(
+          'Se borrará el almacenamiento KV y todos los datos guardados '
+          'por la mini-app. Los archivos instalados no se tocan. '
+          'Esta acción no se puede deshacer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: HubColors.err),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Borrar datos'),
+          ),
+        ],
+      ),
+    ).then((confirmed) async {
+      if (confirmed != true) return;
+      final cleared = await hub.clearAppData(app);
       messenger.showSnackBar(
         SnackBar(
           content: Text(

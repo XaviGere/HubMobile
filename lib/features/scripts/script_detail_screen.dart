@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/mock_hub.dart';
@@ -96,8 +98,7 @@ class _ScriptDetailScreenState extends State<ScriptDetailScreen> {
                 Expanded(
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(padding: _btnPad),
-                    onPressed: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text('${s.logs.length} líneas exportadas a ${s.id}.log (demo)'))),
+                    onPressed: () => unawaited(_exportLogs(context, s)),
                     icon: const Icon(Icons.ios_share),
                     label: _fit('Exportar Log'),
                   ),
@@ -376,4 +377,23 @@ class _ConfigState extends State<_Config> {
       ThresholdsEditor(s.thresholds, onChanged: () => hub.persistScriptConfig(s)),
     ]);
   }
+}
+
+/// Exporta el log como archivo .log en cacheDir/shared_logs/ y abre el
+/// share sheet de Android (FileProvider con grant temporal de lectura).
+Future<void> _exportLogs(BuildContext context, HubScript s) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final exported = await hub.exportScriptLogs(s);
+  if (hub.usesNativeBackend) {
+    if (!exported) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('No se pudo exportar el log')),
+      );
+    }
+    // En Android el share sheet ya se abrió: no hace falta snackbar de éxito.
+    return;
+  }
+  messenger.showSnackBar(
+    SnackBar(content: Text('${s.logs.length} líneas exportadas (demo)')),
+  );
 }

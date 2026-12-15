@@ -37,6 +37,12 @@ Reglas operativas:
 >
 > **Por qué `specialUse` y no `dataSync`:** desde Android 15, los FGS `dataSync` tienen un límite de 6 h por cada 24 h; los scripts del Hub pueden correr indefinidamente. `specialUse` requiere declarar la propiedad `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE` en el manifiesto.
 
+### 1.2. Mantenimiento de módulos: caché, RAM y exportación de logs
+- **Limpiar caché** (detalle de Mini-App): borra los archivos temporales del módulo (`cacheDir/modules/<id>`) y la caché del WebView. **Limitación de plataforma:** Android no permite limpiar la caché del WebView por origen; todas las mini-apps comparten el mismo perfil de WebView del proceso principal, así que la limpieza afecta la caché web de todas las mini-apps (sólo caché efímera: nunca KV, DOM storage ni archivos instalados).
+- **RAM de Mini-App:** el WebView corre en el proceso principal junto con la UI de Flutter, por lo que la memoria **no se puede atribuir por mini-app**. El detalle muestra el PSS real total del proceso principal, etiquetado como compartido. La RAM por proceso sí se atribuye en `:python_worker` (Watchdog, §3).
+- **Exportar Log** (detalle de script): el log en memoria se escribe en `cacheDir/shared_logs/<id>-<ts>.log` y se comparte con el share sheet de Android vía `FileProvider` (`exported=false`, paths limitados a `shared_logs/`, grant temporal de lectura). Los exports viejos del mismo script se borran al exportar de nuevo.
+- **Exención Doze** (Perfil): muestra el estado real (`PowerManager.isIgnoringBatteryOptimizations`) y abre `Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS` (lista de exenciones del sistema; no se usa `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` porque exige justificación ante Google Play).
+
 ---
 
 ## 2. Gestión de Ejecución de Scripts (Chaquopy + Kotlin)
