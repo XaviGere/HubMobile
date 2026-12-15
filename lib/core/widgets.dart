@@ -208,9 +208,10 @@ class KvRow extends StatelessWidget {
 
 /// Bloque de umbrales individuales con "Usar umbral global".
 class ThresholdsEditor extends StatefulWidget {
-  const ThresholdsEditor(this.t, {super.key, this.showRam = true});
+  const ThresholdsEditor(this.t, {super.key, this.showRam = true, this.onChanged});
   final Thresholds t;
   final bool showRam;
+  final void Function()? onChanged;
 
   @override
   State<ThresholdsEditor> createState() => _ThresholdsEditorState();
@@ -227,7 +228,10 @@ class _ThresholdsEditorState extends State<ThresholdsEditor> {
         subtitle: Text(
             'Global: ${hub.globalMaxTemp.toStringAsFixed(0)} °C · ${hub.globalPowerRatio.toStringAsFixed(1)}x consumo base'),
         value: t.useGlobal,
-        onChanged: (v) => setState(() => t.useGlobal = v),
+        onChanged: (v) {
+          setState(() => t.useGlobal = v);
+          widget.onChanged?.call();
+        },
       ),
       if (!t.useGlobal) ...[
         if (widget.showRam)
@@ -248,7 +252,13 @@ class _ThresholdsEditorState extends State<ThresholdsEditor> {
         Expanded(child: Text(label)),
         Text(value, style: const TextStyle(fontFamily: kMono)),
       ]),
-      Slider(value: v, min: min, max: max, onChanged: (x) => setState(() => set(x))),
+      Slider(
+        value: v,
+        min: min,
+        max: max,
+        onChanged: (x) => setState(() => set(x)),
+        onChangeEnd: (_) => widget.onChanged?.call(),
+      ),
     ]);
   }
 }

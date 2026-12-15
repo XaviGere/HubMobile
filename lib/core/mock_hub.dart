@@ -265,6 +265,105 @@ class HubState extends ChangeNotifier {
     }
   }
 
+  // ---- Config de ejecución por módulo (persistida en el proceso principal) ----
+
+  Map<String, dynamic> _configMapFor({
+    bool? exclusive,
+    String? restartPolicy,
+    int? maxRetries,
+    bool? wakeLock,
+    bool? backgroundPriority,
+    required Thresholds thresholds,
+  }) {
+    final map = <String, dynamic>{
+      'useGlobalThresholds': thresholds.useGlobal,
+      'maxRamMb': thresholds.maxRamMb,
+      'maxTempC': thresholds.maxTempC,
+      'maxPowerRatio': thresholds.maxPowerRatio,
+    };
+    if (exclusive != null) map['exclusive'] = exclusive;
+    if (restartPolicy != null) map['restartPolicy'] = restartPolicy;
+    if (maxRetries != null) map['maxRetries'] = maxRetries;
+    if (wakeLock != null) map['wakeLock'] = wakeLock;
+    if (backgroundPriority != null) map['backgroundPriority'] = backgroundPriority;
+    return map;
+  }
+
+  /// Carga la config persistida del script (si existe) sobre sus campos.
+  Future<void> loadScriptConfig(HubScript s) async {
+    if (!_useNativeBackend) return;
+    try {
+      final config = await HubChannel.instance.getModuleConfig(s.id);
+      if (config.isEmpty) return;
+      s.exclusive = config['exclusive'] as bool? ?? s.exclusive;
+      s.restartPolicy = config['restartPolicy'] as String? ?? s.restartPolicy;
+      s.maxRetries = (config['maxRetries'] as num?)?.toInt() ?? s.maxRetries;
+      s.wakeLock = config['wakeLock'] as bool? ?? s.wakeLock;
+      s.backgroundPriority =
+          config['backgroundPriority'] as bool? ?? s.backgroundPriority;
+      _applyThresholds(s.thresholds, config);
+      notifyListeners();
+    } catch (error) {
+      debugPrint('No se pudo cargar la config de ${s.id}: $error');
+    }
+  }
+
+  void _applyThresholds(Thresholds t, Map<String, dynamic> config) {
+    if (config.containsKey('useGlobalThresholds')) {
+      t.useGlobal = config['useGlobalThresholds'] as bool? ?? t.useGlobal;
+    }
+    t.maxRamMb = (config['maxRamMb'] as num?)?.toDouble() ?? t.maxRamMb;
+    t.maxTempC = (config['maxTempC'] as num?)?.toDouble() ?? t.maxTempC;
+    t.maxPowerRatio =
+        (config['maxPowerRatio'] as num?)?.toDouble() ?? t.maxPowerRatio;
+  }
+
+  /// Persiste la config de ejecución del script en el proceso principal.
+  Future<void> persistScriptConfig(HubScript s) async {
+    if (!_useNativeBackend) return;
+    try {
+      await HubChannel.instance.setModuleConfig(
+        s.id,
+        _configMapFor(
+          exclusive: s.exclusive,
+          restartPolicy: s.restartPolicy,
+          maxRetries: s.maxRetries,
+          wakeLock: s.wakeLock,
+          backgroundPriority: s.backgroundPriority,
+          thresholds: s.thresholds,
+        ),
+      );
+    } catch (error) {
+      debugPrint('No se pudo persistir la config de ${s.id}: $error');
+    }
+  }
+
+  /// Carga los umbrales individuales persistidos de una mini-app.
+  Future<void> loadAppThresholds(MiniApp app) async {
+    if (!_useNativeBackend) return;
+    try {
+      final config = await HubChannel.instance.getModuleConfig(app.id);
+      if (config.isEmpty) return;
+      _applyThresholds(app.thresholds, config);
+      notifyListeners();
+    } catch (error) {
+      debugPrint('No se pudieron cargar los umbrales de ${app.id}: $error');
+    }
+  }
+
+  /// Persiste los umbrales individuales de una mini-app.
+  Future<void> persistAppThresholds(MiniApp app) async {
+    if (!_useNativeBackend) return;
+    try {
+      await HubChannel.instance.setModuleConfig(
+        app.id,
+        _configMapFor(thresholds: app.thresholds),
+      );
+    } catch (error) {
+      debugPrint('No se pudieron persistir los umbrales de ${app.id}: $error');
+    }
+  }
+
   /// Inicia la calibración de línea base en reposo (~30 s).
   /// Devuelve null si arrancó, o un mensaje de error para mostrar.
   Future<String?> calibrateBaseline() async {
@@ -1030,6 +1129,7 @@ class HubState extends ChangeNotifier {
       case 'CRASHED':
         s.status = RunStatus.crashed;
         s.ramMb = 0;
+        s.retries++;
         _scriptPids.remove(event.moduleId);
         _scriptStartedAt.remove(event.moduleId);
     }

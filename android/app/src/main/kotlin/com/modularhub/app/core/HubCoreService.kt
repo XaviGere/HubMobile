@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.RemoteException
 import android.util.Log
@@ -130,6 +131,19 @@ class HubCoreService : Service() {
     private val backgroundAppNames = mutableMapOf<Int, String>()
     private val idleShutdownRunnable = Runnable { performIdleShutdown() }
 
+    // ---- Config de ejecución: reinicios y WakeLock (ARCHITECTURE §2) ----
+    private val restartLock = Any()
+    private val restartCounts = mutableMapOf<String, Int>()
+    private val userStoppedPids = mutableSetOf<Int>()
+    private val wakeLockLock = Any()
+    private var wakeLockHeld = false
+    private val wakeLock by lazy {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "modularhub:scripts").apply {
+            setReferenceCounted(false)
+        }
+    }
+
     private val coreCallback = object : ICoreCallback.Stub() {
         override fun onLog(pid: Int, level: String?, tsMillis: Long, msg: String?) {
             val moduleId = processTable.get(pid)?.moduleId.orEmpty()
@@ -149,6 +163,7 @@ class HubCoreService : Service() {
             } ?: return
             processTable.updateState(pid, parsedState)
             if (parsedState == ProcessState.STOPPED || parsedState == ProcessState.CRASHED) {
+                handleScriptEnded(pid, parsedState)
                 processTable.unregister(pid)
             }
             reevaluateLifecycle()
@@ -232,6 +247,7 @@ class HubCoreService : Service() {
         shuttingDown = true
         mainHandler.removeCallbacks(idleShutdownRunnable)
         watchdog.close()
+        releaseWakeLockIfHeld()
         coreExecutor.shutdownNow()
         synchronized(workerLock) {
             worker = null
@@ -248,14 +264,19 @@ class HubCoreService : Service() {
         super.onDestroy()
     }
 
-    fun startScript(moduleId: String, argsJson: String = "{}"): Int {
+    fun startScript(moduleId: String, argsJson: String = "{}", automatic: Boolean = false): Int {
         val prepared = installer.prepareScript(moduleId)
         val pid = processTable.register(
             moduleId = prepared.moduleId,
             kind = ProcessKind.SCRIPT,
             permissions = prepared.permissions,
         )
-        startOrQueue(PendingScript(pid, prepared.moduleId, prepared.scriptPath, argsJson))
+        if (!automatic) {
+            // Arranque manual del usuario: resetea el contador de fallos consecutivos.
+            synchronized(restartLock) { restartCounts.remove(moduleId) }
+        }
+        val configJson = settings.getModuleConfig(moduleId).toString()
+        startOrQueue(PendingScript(pid, prepared.moduleId, prepared.scriptPath, argsJson, configJson))
         reevaluateLifecycle()
         return pid
     }
@@ -263,6 +284,7 @@ class HubCoreService : Service() {
     fun stopScript(pid: Int): Boolean {
         val remote = synchronized(workerLock) { worker } ?: return false
         return try {
+            synchronized(restartLock) { userStoppedPids.add(pid) }
             remote.cancelScript(pid)
             mainHandler.postDelayed({
                 if (processTable.get(pid)?.state == ProcessState.RUNNING) {
@@ -440,6 +462,112 @@ class HubCoreService : Service() {
         MiniAppActivity.closeTasksForModule(moduleId)
     }
 
+    // ---- Política de reinicio de scripts (UI-SPEC §3.3 Config) ----
+
+    /**
+     * Aplica la política de reinicio cuando un script termina:
+     * - "no": nunca relanza.
+     * - "on-failure": relanza sólo tras CRASHED (o muerte del worker).
+     * - "always": relanza siempre, salvo detención manual del usuario.
+     * El contador de fallos consecutivos se resetea ante una parada limpia
+     * o un arranque manual, y se limita por maxRetries.
+     */
+    private fun handleScriptEnded(pid: Int, state: ProcessState) {
+        val entry = processTable.get(pid) ?: return
+        val moduleId = entry.moduleId
+        val userStopped = synchronized(restartLock) { userStoppedPids.remove(pid) }
+        if (userStopped) return
+        val config = settings.getModuleConfig(moduleId)
+        val policy = config.optString("restartPolicy", "on-failure")
+        val maxRetries = config.optInt("maxRetries", 3)
+        if (state == ProcessState.STOPPED) {
+            synchronized(restartLock) { restartCounts.remove(moduleId) }
+            if (policy != "always") return
+        } else if (policy == "no") {
+            return
+        }
+        scheduleRestart(moduleId, policy, maxRetries)
+    }
+
+    /** Decide si un script que murió con el worker puede relanzarse, y cuenta el intento. */
+    private fun restartEligibility(moduleId: String, policy: String, maxRetries: Int): Boolean {
+        if (policy == "no") return false
+        synchronized(restartLock) {
+            val count = restartCounts[moduleId] ?: 0
+            if (count >= maxRetries) return false
+            restartCounts[moduleId] = count + 1
+            return true
+        }
+    }
+
+    private fun scheduleRestart(moduleId: String, policy: String, maxRetries: Int) {
+        if (!restartEligibility(moduleId, policy, maxRetries)) {
+            Log.w(TAG, "'$moduleId' agotó los reintentos ($maxRetries), no se relanza")
+            return
+        }
+        val attempt = synchronized(restartLock) { restartCounts[moduleId] ?: 0 }
+        Log.i(TAG, "Relanzando '$moduleId' por política '$policy' en ${RESTART_DELAY_MS} ms (intento $attempt/$maxRetries)")
+        mainHandler.postDelayed({
+            if (shuttingDown) return@postDelayed
+            coreExecutor.execute {
+                try {
+                    startScript(moduleId, "{}", automatic = true)
+                } catch (e: Exception) {
+                    Log.e(TAG, "No se pudo relanzar '$moduleId'", e)
+                }
+            }
+        }, RESTART_DELAY_MS)
+    }
+
+    // ---- WakeLock por script (UI-SPEC §3.3 Config) ----
+
+    /**
+     * Mantiene un PARTIAL_WAKE_LOCK mientras haya al menos un script RUNNING
+     * con wakeLock activado en su config. Se libera en cuanto no queda ninguno
+     * (incluye detención manual, crash y corte del Watchdog), en onDestroy y
+     * cuenta con un timeout de seguridad por si el proceso queda colgado.
+     */
+    private fun reevaluateWakeLock() {
+        val needed = processTable.list().any { entry ->
+            entry.kind == ProcessKind.SCRIPT &&
+                entry.state == ProcessState.RUNNING &&
+                settings.getModuleConfig(entry.moduleId).optBoolean("wakeLock", false)
+        }
+        synchronized(wakeLockLock) {
+            if (needed && !wakeLockHeld) {
+                try {
+                    wakeLock.acquire(WAKELOCK_TIMEOUT_MS)
+                    wakeLockHeld = true
+                    Log.i(TAG, "PARTIAL_WAKE_LOCK adquirido")
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo adquirir el WakeLock", e)
+                }
+            } else if (!needed && wakeLockHeld) {
+                try {
+                    wakeLock.release()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error liberando el WakeLock", e)
+                } finally {
+                    wakeLockHeld = false
+                    Log.i(TAG, "PARTIAL_WAKE_LOCK liberado")
+                }
+            }
+        }
+    }
+
+    private fun releaseWakeLockIfHeld() {
+        synchronized(wakeLockLock) {
+            if (!wakeLockHeld) return
+            try {
+                wakeLock.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error liberando el WakeLock en cierre", e)
+            } finally {
+                wakeLockHeld = false
+            }
+        }
+    }
+
     private fun startOrQueue(pending: PendingScript) {
         val remote = synchronized(workerLock) { worker }
         if (remote == null) {
@@ -448,7 +576,7 @@ class HubCoreService : Service() {
             return
         }
         try {
-            remote.startScript(pending.pid, pending.moduleId, pending.scriptPath, pending.argsJson)
+            remote.startScript(pending.pid, pending.moduleId, pending.scriptPath, pending.argsJson, pending.configJson)
         } catch (e: RemoteException) {
             Log.e(TAG, "No se pudo iniciar el script ${pending.pid}", e)
             markStartFailed(pending.pid)
@@ -463,7 +591,7 @@ class HubCoreService : Service() {
         }
         for (script in pending) {
             try {
-                remote.startScript(script.pid, script.moduleId, script.scriptPath, script.argsJson)
+                remote.startScript(script.pid, script.moduleId, script.scriptPath, script.argsJson, script.configJson)
             } catch (e: RemoteException) {
                 Log.e(TAG, "No se pudo iniciar el script pendiente ${script.pid}", e)
                 markStartFailed(script.pid)
@@ -539,6 +667,7 @@ class HubCoreService : Service() {
     private fun evaluateLifecycleNow() {
         if (shuttingDown) return
         watchdog.reevaluate(hasActiveModules())
+        reevaluateWakeLock()
         val reasons = currentReasons()
         if (reasons.any) {
             mainHandler.removeCallbacks(idleShutdownRunnable)
@@ -722,17 +851,25 @@ class HubCoreService : Service() {
     private fun handleWorkerLost(reason: String) {
         Log.w(TAG, "Worker de Python perdido: $reason")
         val crashed = processTable.markScriptsCrashed()
+        val restartable = mutableListOf<Pair<String, String>>()
         for (entry in crashed) {
             CoreEventCenter.emitState(entry.pid, entry.moduleId, "CRASHED", reason)
             publishScriptState(entry.pid, "CRASHED", reason)
             processTable.unregister(entry.pid)
+            // La muerte del worker cuenta como fallo: relanza según la política
+            // (ARCHITECTURE §2 Nivel 3 y UI-SPEC §3.3 Config).
+            val config = settings.getModuleConfig(entry.moduleId)
+            val policy = config.optString("restartPolicy", "on-failure")
+            if (!shuttingDown && policy != "no") {
+                restartable.add(entry.moduleId to policy)
+            }
         }
         val shouldRebind = synchronized(workerLock) {
             val hadWorker = worker != null || workerBound
             worker = null
             workerBinder = null
             workerBound = false
-            hadWorker && !shuttingDown && hasActiveScriptsOrQueue()
+            hadWorker && !shuttingDown && (hasActiveScriptsOrQueue() || restartable.isNotEmpty())
         }
         if (!shouldRebind) return
         try {
@@ -741,6 +878,10 @@ class HubCoreService : Service() {
             Log.w(TAG, "La conexión del worker ya estaba liberada", e)
         }
         bindWorker()
+        for ((moduleId, policy) in restartable) {
+            val maxRetries = settings.getModuleConfig(moduleId).optInt("maxRetries", 3)
+            scheduleRestart(moduleId, policy, maxRetries)
+        }
     }
 
 
@@ -824,6 +965,7 @@ class HubCoreService : Service() {
         val moduleId: String,
         val scriptPath: String,
         val argsJson: String,
+        val configJson: String,
     )
 
     companion object {
@@ -834,6 +976,8 @@ class HubCoreService : Service() {
         private const val PREFS_CORE_STATE = "hub_core_state"
         private const val KEY_PREINSTALLS_DONE = "preinstalls_first_boot_done"
         private const val IDLE_GRACE_MS = 30_000L
+        private const val RESTART_DELAY_MS = 2_000L
+        private const val WAKELOCK_TIMEOUT_MS = 6 * 60 * 60 * 1000L
         private const val REQUEST_SHUTDOWN_HUB = 4201
         private const val REQUEST_OPEN_APP = 4202
         const val ACTION_SHUTDOWN_HUB = "com.modularhub.app.action.SHUTDOWN_HUB"

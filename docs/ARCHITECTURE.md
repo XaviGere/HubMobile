@@ -40,9 +40,13 @@ Reglas operativas:
 ---
 
 ## 2. Gestión de Ejecución de Scripts (Chaquopy + Kotlin)
+- **Configuración de ejecución por script** (persistida en SharedPreferences del proceso principal, editable en `Config` del detalle, UI-SPEC §3.3): política de reinicio (`no`/`on-failure`/`always`), máximo de reintentos, WakeLock, modo concurrente/exclusivo y prioridad de hilo. El Core la lee al arrancar el script y la envía al worker como `configJson` en el mismo comando AIDL `startScript` (worker y core se distribuyen en el mismo APK, así que el cambio de firma es atómico; la tolerancia a reinicios del worker se mantiene porque los scripts pendientes se re-encolan con su config al reconectar el Binder).
+- **Política de reinicio:** el Core relanza el script cuando termina con error (`CRASHED`) o cuando muere el worker (la muerte del worker cuenta como fallo). `on-failure` relanza sólo tras fallos; `always` relanza también tras paradas limpias; `no` nunca relanza. Nunca se relanza lo que el usuario detuvo manualmente. El contador de fallos consecutivos se resetea ante una parada limpia o un arranque manual, se limita por `maxRetries` y cada relanzamiento espera 2 s para evitar bucles de crash.
+- **WakeLock:** mientras haya al menos un script `RUNNING` con WakeLock activado, el Core mantiene un `PARTIAL_WAKE_LOCK` con timeout de seguridad de 6 h, liberado en cuanto no queda ninguno (detención manual, crash o corte del Watchdog), en `onDestroy` y siempre en `finally`.
 - **Pool de Hilos:** Kotlin administra un `ExecutorService` que invoca funciones Python dentro de Chaquopy.
   - Modo `concurrent`: Múltiples scripts I/O-bound comparten el intérprete en hilos distintos bajo el GIL.
-  - Modo `exclusive`: Adquiere un `ReentrantLock` global que pausa o encola otros scripts mientras corre una tarea intensiva.
+  - Modo `exclusive`: el hilo del script adquiere un lock global del worker (`_ExecutionGate` en `hub_runtime.py`, implementado con `threading.Condition`): espera a que no haya ningún otro script corriendo y, mientras corre, los demás arranques se encolan; los exclusivos en espera tienen preferencia para evitar inanición. El arranque del hilo no bloquea el executor del bridge: la espera ocurre dentro del propio hilo del script.
+- **Prioridad de hilo:** `Background` aplica `setpriority(PRIO_PROCESS, tid, 10)` (nice +10) al TID nativo del hilo del script vía `ctypes`/`libc` al inicio del hilo; `Default` no modifica la prioridad.
 - **Cancelación y Hard-Kill:**
   - *Nivel 1 (Cooperativo):* `hub.is_cancelled()` cambia a `True`.
   - *Nivel 2 (Asincrónico):* Inyección de `KeyboardInterrupt` en el `thread_id` mediante `ctypes.pythonapi.PyThreadState_SetAsyncExc`.

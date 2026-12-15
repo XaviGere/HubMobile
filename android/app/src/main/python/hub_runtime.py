@@ -21,6 +21,64 @@ _original_stdout = sys.stdout
 _original_stderr = sys.stderr
 
 
+class _ExecutionGate:
+    """Lock global del worker para el modo exclusivo (ARCHITECTURE §2).
+    Un script exclusivo espera a que no haya ningún otro script corriendo y,
+    mientras corre, los demás arranques (concurrentes o exclusivos) se encolan.
+    Los exclusivos en espera tienen preferencia para evitar inanición.
+    """
+
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.running = 0
+        self.exclusive_running = False
+        self.exclusive_waiting = 0
+
+    def acquire(self, exclusive):
+        with self.cond:
+            if exclusive:
+                self.exclusive_waiting += 1
+                try:
+                    while self.running > 0 or self.exclusive_running:
+                        self.cond.wait()
+                finally:
+                    self.exclusive_waiting -= 1
+                self.exclusive_running = True
+            else:
+                while self.exclusive_running or self.exclusive_waiting > 0:
+                    self.cond.wait()
+            self.running += 1
+
+    def release(self, exclusive):
+        with self.cond:
+            self.running -= 1
+            if exclusive:
+                self.exclusive_running = False
+            self.cond.notify_all()
+
+
+_gate = _ExecutionGate()
+_config_by_pid = {}
+
+try:
+    _libc = ctypes.CDLL("libc.so.6")
+except Exception:
+    _libc = None
+
+
+def _apply_thread_priority(background):
+    """Prioridad de hilo Background (nice +10) vía setpriority del kernel.
+    Linux/Android trata PRIO_PROCESS por TID para hilos individuales."""
+    if not background or _libc is None:
+        return
+    try:
+        tid = threading.get_native_id()
+        # PRIO_PROCESS = 0; nice 10 = menor prioridad (Background).
+        _libc.setpriority(0, tid, 10)
+    except Exception:
+        pass
+
+
 def _now_ms():
     return int(time.time() * 1000)
 
@@ -229,10 +287,16 @@ hub.__getattr__ = _hub_getattr
 sys.modules["hub"] = hub
 
 
-def run_script(pid, module_id, script_path, args_json):
+def run_script(pid, module_id, script_path, args_json, config_json="{}"):
     args = json.loads(args_json or "{}")
     if not isinstance(args, dict):
         raise ValueError("args_json must decode to an object")
+    try:
+        config = json.loads(config_json or "{}")
+    except ValueError:
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
     pid = int(pid)
     with _state_lock:
         existing = _threads.get(pid)
@@ -240,6 +304,10 @@ def run_script(pid, module_id, script_path, args_json):
             raise RuntimeError("pid {} is already running".format(pid))
         _cancelled[pid] = False
         _args_by_pid[pid] = args
+        _config_by_pid[pid] = {
+            "exclusive": bool(config.get("exclusive", False)),
+            "backgroundPriority": bool(config.get("backgroundPriority", True)),
+        }
         thread = threading.Thread(
             target=_script_thread,
             args=(pid, str(module_id), str(script_path), args),
@@ -277,6 +345,11 @@ def interrupt_script(pid):
 def _script_thread(pid, module_id, script_path, args):
     _thread_local.pid = pid
     _thread_local.module_id = module_id
+    with _state_lock:
+        config = dict(_config_by_pid.get(pid, {}))
+    exclusive = bool(config.get("exclusive", False))
+    _apply_thread_priority(bool(config.get("backgroundPriority", True)))
+    _gate.acquire(exclusive)
     _emit_state(pid, "RUNNING", "")
     try:
         runpy.run_path(
@@ -299,11 +372,13 @@ def _script_thread(pid, module_id, script_path, args):
         _flush_thread_output()
         _emit_state(pid, "STOPPED", "")
     finally:
+        _gate.release(exclusive)
         _stdout_proxy.discard_thread()
         _stderr_proxy.discard_thread()
         with _state_lock:
             _cancelled.pop(pid, None)
             _args_by_pid.pop(pid, None)
+            _config_by_pid.pop(pid, None)
             current = _threads.get(pid)
             if current is threading.current_thread():
                 _threads.pop(pid, None)

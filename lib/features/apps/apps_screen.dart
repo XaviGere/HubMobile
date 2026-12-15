@@ -83,6 +83,7 @@ class _AppTile extends StatelessWidget {
 
 /// Long-press: Modal Bottom Sheet de Detalles de Mini-App.
 void showAppDetails(BuildContext context, MiniApp app) {
+  unawaited(hub.loadAppThresholds(app));
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -163,7 +164,11 @@ void showAppDetails(BuildContext context, MiniApp app) {
               mono: true,
             ),
             const SectionTitle('Umbrales de esta Mini-App'),
-            ThresholdsEditor(app.thresholds, showRam: false),
+            ThresholdsEditor(
+              app.thresholds,
+              showRam: false,
+              onChanged: () => hub.persistAppThresholds(app),
+            ),
             const SectionTitle('Permisos concedidos'),
             Wrap(
               spacing: 8,

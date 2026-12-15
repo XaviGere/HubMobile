@@ -18,6 +18,13 @@ class _ScriptDetailScreenState extends State<ScriptDetailScreen> {
   late int _tab = widget.initialTab;
 
   @override
+  void initState() {
+    super.initState();
+    // Carga la config de ejecución persistida en el proceso principal.
+    hub.loadScriptConfig(widget.s);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final s = widget.s;
     return ListenableBuilder(
@@ -307,6 +314,12 @@ class _Config extends StatefulWidget {
 }
 
 class _ConfigState extends State<_Config> {
+  /// Aplica el cambio y lo persiste en el proceso principal (ARCHITECTURE §2).
+  void _apply(void Function() change) {
+    setState(change);
+    hub.persistScriptConfig(widget.s);
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = widget.s;
@@ -318,7 +331,7 @@ class _ConfigState extends State<_Config> {
           ButtonSegment(value: true, label: Text('Exclusivo')),
         ],
         selected: {s.exclusive},
-        onSelectionChanged: (v) => setState(() => s.exclusive = v.first),
+        onSelectionChanged: (v) => _apply(() => s.exclusive = v.first),
       ),
       const SectionTitle('Política de reinicio'),
       SegmentedButton<String>(
@@ -328,17 +341,17 @@ class _ConfigState extends State<_Config> {
           ButtonSegment(value: 'always', label: Text('always')),
         ],
         selected: {s.restartPolicy},
-        onSelectionChanged: (v) => setState(() => s.restartPolicy = v.first),
+        onSelectionChanged: (v) => _apply(() => s.restartPolicy = v.first),
       ),
       const SizedBox(height: 8),
       Row(children: [
         const Expanded(child: Text('Máximo de reintentos')),
         IconButton(
-            onPressed: s.maxRetries > 0 ? () => setState(() => s.maxRetries--) : null,
+            onPressed: s.maxRetries > 0 ? () => _apply(() => s.maxRetries--) : null,
             icon: const Icon(Icons.remove)),
         Text('${s.maxRetries}', style: const TextStyle(fontFamily: kMono, fontSize: 16)),
         IconButton(
-            onPressed: () => setState(() => s.maxRetries++), icon: const Icon(Icons.add)),
+            onPressed: () => _apply(() => s.maxRetries++), icon: const Icon(Icons.add)),
       ]),
       const SectionTitle('Energía'),
       SwitchListTile(
@@ -346,7 +359,7 @@ class _ConfigState extends State<_Config> {
         title: const Text('WakeLock'),
         subtitle: const Text('Mantener la CPU despierta con la pantalla apagada'),
         value: s.wakeLock,
-        onChanged: (v) => setState(() => s.wakeLock = v),
+        onChanged: (v) => _apply(() => s.wakeLock = v),
       ),
       const SizedBox(height: 4),
       const Text('Prioridad de hilo'),
@@ -357,10 +370,10 @@ class _ConfigState extends State<_Config> {
           ButtonSegment(value: false, label: Text('Default')),
         ],
         selected: {s.backgroundPriority},
-        onSelectionChanged: (v) => setState(() => s.backgroundPriority = v.first),
+        onSelectionChanged: (v) => _apply(() => s.backgroundPriority = v.first),
       ),
       const SectionTitle('Umbrales individuales'),
-      ThresholdsEditor(s.thresholds),
+      ThresholdsEditor(s.thresholds, onChanged: () => hub.persistScriptConfig(s)),
     ]);
   }
 }

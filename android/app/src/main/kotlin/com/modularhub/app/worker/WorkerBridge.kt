@@ -40,7 +40,13 @@ class WorkerBridge(private val context: Context) : IPythonWorker.Stub() {
         }
     }
 
-    override fun startScript(pid: Int, moduleId: String?, scriptPath: String?, argsJson: String?) {
+    override fun startScript(
+        pid: Int,
+        moduleId: String?,
+        scriptPath: String?,
+        argsJson: String?,
+        configJson: String?,
+    ) {
         executor.execute {
             val rt = runtime
             if (rt == null) {
@@ -48,7 +54,7 @@ class WorkerBridge(private val context: Context) : IPythonWorker.Stub() {
                 return@execute
             }
             try {
-                rt.callAttr("run_script", pid, moduleId, scriptPath, argsJson)
+                rt.callAttr("run_script", pid, moduleId, scriptPath, argsJson, configJson ?: "{}")
             } catch (e: Exception) {
                 Log.e(TAG, "No se pudo iniciar el script $pid", e)
                 reportState(pid, "CRASHED", e.message ?: e.javaClass.simpleName)
